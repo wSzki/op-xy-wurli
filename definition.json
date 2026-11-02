@@ -3,17 +3,18 @@
   "id": "wurli",
   "name": "Wurli",
   "parameters": [
-    {"id":"blend","label":"Blend","default":0,"mapping":{"kind":"linear","minimum":0,"maximum":1},"display":"percent"},
-    {"id":"width","label":"Width","default":0.5,"mapping":{"kind":"linear","minimum":0,"maximum":1},"display":"percent"},
-    {"id":"level","label":"Level","default":0.65,"mapping":{"kind":"linear","minimum":0,"maximum":1},"display":"percent"},
-    {"id":"motion","label":"Motion","default":0.5,"mapping":{"kind":"linear","minimum":0,"maximum":1},"display":"percent"}
+    {"id":"volume","label":"Volume","default":0.65,"mapping":{"kind":"linear","minimum":0,"maximum":1},"display":"percent"},
+    {"id":"tremdepth","label":"Depth","default":0.5,"mapping":{"kind":"linear","minimum":0,"maximum":1},"display":"percent"},
+    {"id":"tremrate","label":"Rate","default":0.5111,"mapping":{"kind":"linear","minimum":0,"maximum":1},"display":"percent"},
+    {"id":"speaker","label":"Speaker","default":0,"mapping":{"kind":"linear","minimum":0,"maximum":1},"display":"percent"}
   ],
   "presets": {
-    "Triangle":{"blend":0,"width":0.5,"level":0.65,"motion":0.5},
-    "Pulse":{"blend":1,"width":0.5,"level":0.5,"motion":0.5}
+    "Dry":     {"volume":0.65,"tremdepth":0,"tremrate":0.5111,"speaker":0},
+    "Tremolo": {"volume":0.65,"tremdepth":0.5,"tremrate":0.5111,"speaker":0.3},
+    "Cabinet": {"volume":0.8,"tremdepth":0.4,"tremrate":0.5111,"speaker":1}
   },
   "resources": {
-    "voiceBytes":4,"voiceAlignment":4,"voiceCapacity":8,"sharedBytes":0,
+    "voiceBytes":112,"voiceAlignment":4,"voiceCapacity":8,"sharedBytes":0,
     "outputPeakQ31":1073741824,
     "display":{"stateBytes":4,"stateAlignment":4,"paths":2,"points":64,"nodes":2,"texts":0,"palette":16}
   }
