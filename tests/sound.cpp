@@ -30,13 +30,17 @@ wurli::Shared& shared_storage() {
     return shared;
 }
 
-// Renders n blocks; returns the accumulated |max| per block in peaks (if given).
+// Renders n blocks; returns the accumulated |max| per block in peaks (if
+// given). velocity < 128 calls the note hook before start (the adapter's
+// ordering); 128 means "no hook call" — the engine's ff default must then
+// match an explicit note(127).
 void run(wurli::Voice& voice, opxy::i32* params, opxy::u32 pitch_hz_pitch,
-         unsigned blocks, opxy::i32* storage, double* peaks) {
+         unsigned blocks, opxy::i32* storage, double* peaks, unsigned velocity = 127) {
     opxy::u32 pitch[opxy::block_frames];
     for (unsigned i = 0; i < opxy::block_frames; ++i) pitch[i] = pitch_hz_pitch;
     opxy::i32 out[opxy::block_frames];
     wurli::initialize(voice, shared_storage(), 1);
+    if (velocity < 128u) wurli::note(voice, shared_storage(), velocity);
     wurli::start(voice, shared_storage(), 1);
     for (unsigned b = 0; b < blocks; ++b) {
         wurli::render(voice, shared_storage(), 1, out, params, pitch);
@@ -178,6 +182,93 @@ int main() {
         wurli::math::sincos_poly(1.5707963267948966f, &s, &c);
         ok = ok && std::fabs((double)s - 1.0) < 1e-3;
         check(ok, "math helpers");
+    }
+
+    // 8/9. Velocity dynamics and timbre: note 60, ff vs a soft strike (20).
+    // Dynamics: the reed excitation (sigmoid^exponent) makes the soft strike
+    // much quieter in RMS over the first 300 ms. Timbre: the shorter ff dwell
+    // passes more high modes and a louder attack burst, so ff has more zero
+    // crossings over 1.5-300 ms.
+    {
+        static wurli::Voice vff, vpp;
+        static opxy::i32 sff[207 * opxy::block_frames], spp[207 * opxy::block_frames];
+        fill_params(params, 0.65, 0.0, 0.5111, 0.0);
+        run(vff, params, pitch_for_hz(261.6255653), 207, sff, nullptr);
+        run(vpp, params, pitch_for_hz(261.6255653), 207, spp, nullptr, 20);
+        double rff = 0.0, rpp = 0.0;
+        const unsigned n = 207 * opxy::block_frames;
+        for (unsigned i = 0; i < n; ++i) {
+            rff += (double)sff[i] * sff[i];
+            rpp += (double)spp[i] * spp[i];
+        }
+        rff = std::sqrt(rff / n);
+        rpp = std::sqrt(rpp / n);
+        check(rff > 8.0 * rpp && rpp > 0.0, "velocity dynamics (ff vs pp-20, 300 ms)");
+        std::printf("     rms ratio ff/pp: %.2f (%.1f dB)\n", rff / rpp,
+                    20.0 * std::log10(rff / rpp));
+        long zff = 0, zpp = 0;
+        for (unsigned i = 65; i < 13000; ++i) {
+            zff += (sff[i - 1] < 0) != (sff[i] < 0) ? 1 : 0;
+            zpp += (spp[i - 1] < 0) != (spp[i] < 0) ? 1 : 0;
+        }
+        check(zff > zpp, "velocity timbre (ff brighter than pp-20)");
+        std::printf("     zero crossings 1.5-300 ms: ff %ld, pp %ld\n", zff, zpp);
+    }
+
+    // 10. Default strike is ff: no hook call must equal an explicit note(127)
+    // bit for bit (initialize's 127 default plus the endpoint equivalence).
+    {
+        static wurli::Voice a, b;
+        static opxy::i32 sa[689 * opxy::block_frames], sb[689 * opxy::block_frames];
+        fill_params(params, 0.65, 0.5, 0.5111, 0.0);
+        run(a, params, pitch_for_hz(220.0), 689, sa, nullptr, 128);
+        run(b, params, pitch_for_hz(220.0), 689, sb, nullptr, 127);
+        bool same = true;
+        for (unsigned i = 0; i < 689 * opxy::block_frames; ++i)
+            same = same && sa[i] == sb[i];
+        check(same, "default strike is ff (no hook == note 127)");
+    }
+
+    // 11. Air drag: the drag term is quadratic in the fundamental's envelope,
+    // so it is strongest while that envelope is large and fades as the note
+    // decays. A harder strike excites the fundamental more, so ff must shed
+    // more of its early energy than pp-30. Note 84; compare mean power in an
+    // early window past the attack (0.10-0.20 s) against a late window
+    // (1.5-2.0 s), and require ff's drop to exceed pp's by 0.5 dB.
+    {
+        static wurli::Voice vff, vpp;
+        static opxy::i32 sff[1379 * opxy::block_frames], spp[1379 * opxy::block_frames];
+        fill_params(params, 0.65, 0.0, 0.5111, 0.0);
+        run(vff, params, pitch_for_hz(1046.5022), 1379, sff, nullptr);
+        run(vpp, params, pitch_for_hz(1046.5022), 1379, spp, nullptr, 30);
+        const unsigned early_begin = 4410u, early_end = 8820u;    // 0.10-0.20 s
+        const unsigned late_begin = 66150u, late_end = 88200u;    // 1.50-2.00 s
+        double eff = 0.0, lff = 0.0, epp = 0.0, lpp = 0.0;
+        const unsigned n = 1379 * opxy::block_frames;
+        for (unsigned i = 0; i < n; ++i) {
+            const double a = (double)sff[i] * sff[i];
+            const double b = (double)spp[i] * spp[i];
+            if (i >= early_begin && i < early_end) { eff += a; epp += b; }
+            if (i >= late_begin && i < late_end) { lff += a; lpp += b; }
+        }
+        // The windows differ in length, so compare mean power per sample,
+        // not raw energy sums.
+        const double mean_ff_early = eff / (double)(early_end - early_begin);
+        const double mean_ff_late = lff / (double)(late_end - late_begin);
+        const double mean_pp_early = epp / (double)(early_end - early_begin);
+        const double mean_pp_late = lpp / (double)(late_end - late_begin);
+        const bool nonzero = mean_ff_early > 0.0 && mean_ff_late > 0.0
+                          && mean_pp_early > 0.0 && mean_pp_late > 0.0;
+        double drop_ff = 0.0, drop_pp = 0.0;
+        if (nonzero) {
+            drop_ff = 10.0 * std::log10(mean_ff_early / mean_ff_late);
+            drop_pp = 10.0 * std::log10(mean_pp_early / mean_pp_late);
+        }
+        check(nonzero && drop_ff > drop_pp + 0.5,
+              "air drag (treble decays faster at ff)");
+        if (nonzero)
+            std::printf("     drop 0.10-0.20 s -> 1.5-2.0 s: ff %.2f dB, pp %.2f dB\n",
+                        drop_ff, drop_pp);
     }
 
     return failures == 0 ? 0 : 1;
