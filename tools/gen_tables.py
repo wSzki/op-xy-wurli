@@ -635,6 +635,42 @@ def velocity_scurve(v):
     s1 = 1.0 / (1.0 + math.exp(-k * 0.5))
     return (s - s0) / (s1 - s0)
 
+def velocity_exponent(m):
+    # openwurli tables.rs velocity_exponent: bell at D4. Bass compressed
+    # (growls at moderate play), mid expanded, treble near-linear.
+    center, sigma, max_exp, treble_min, bass_min = 62.0, 15.0, 1.7, 1.3, 0.55
+    t = math.exp(-0.5 * ((float(m) - center) / sigma) ** 2)
+    lo = bass_min if m < center else treble_min
+    return lo + t * (max_exp - lo)
+
+
+AIR_DRAG_DB_PER_MM = [  # openwurli tables.rs PROVISIONAL_AIR_DRAG_DB_PER_MM (24 knots)
+    (33, 0.259), (36, 0.356), (39, 0.485), (42, 0.651), (45, 0.863),
+    (48, 1.125), (51, 1.417), (52, 1.519), (53, 0.664), (54, 0.756),
+    (57, 1.114), (60, 1.633), (63, 2.381), (66, 3.446), (69, 4.863),
+    (72, 5.921), (75, 7.116), (78, 8.562), (81, 10.32), (84, 12.45),
+    (87, 15.05), (90, 18.24), (93, 22.16), (96, 27.02),
+]
+
+
+def air_drag_db_per_mm(m):
+    # Piecewise log-linear on each register side of the 52/53 break, exact at
+    # the knots, clamped beyond the outer knots. Deliberately not
+    # log_interp_by_side: that helper (shared with pickup_swing_mm) raises e to
+    # the raw previous knot instead of its log, which overflows the engine's
+    # drag coefficient for these dB values; fixing it in place would recalibrate
+    # the pickup tables.
+    side = [(k, v) for (k, v) in AIR_DRAG_DB_PER_MM if (k <= 52) == (m <= 52)]
+    prev = None
+    for k, v in side:
+        if k >= m:
+            if prev is not None and k > m:
+                t = (m - prev[0]) / (k - prev[0])
+                return math.exp(math.log(prev[1]) * (1.0 - t) + math.log(v) * t)
+            return v
+        prev = (k, v)
+    return prev[1]
+
 
 def variation_hash(m, seed):
     h = 2166136261
@@ -654,13 +690,6 @@ def freq_detune(m):
 def mode_amplitude_offsets(m):
     return [1.0 + (variation_hash(m, 0xBEEF + i) * 2.0 - 1.0) * 0.08
             for i in range(NUM_MODES)]
-
-
-def dwell_attenuation(f0, ratios):
-    t = min(max(0.75 / f0, 0.0003), 0.020)
-    a = [math.exp(-((f0 * r * t) ** 2) / 128.0) for r in ratios]
-    a0 = a[0]
-    return [x / a0 for x in a]
 
 
 class Law:
@@ -712,20 +741,31 @@ def rms_proxy(source, f0, fc):
     return math.sqrt(total)
 
 
-def output_gain(m, swing, law):
+def strike_gain(m, law, swing, i, s15):
+    # openwurli output_scale_with_config at strike step i of 16: the pickup
+    # traverses a smaller law swing at lower velocity (sigmoid^exponent), and
+    # the register trim fades in with velocity. Step 15 (v = 1.0) preserves the
+    # original calibrated post-pickup scale for this note; the curve is in
+    # post-pickup (sensitivity/normalized) units, not raw pre-sensitivity gain.
+    v_norm = (i + 1) / 16.0
+    s = velocity_scurve(v_norm)
     f0 = midi_to_freq(m)
-    a = band_sign(m) * swing
+    sign = band_sign(m)
     rest = law.eval(-PICKUP_REST_OFFSET_MM)
-    rms = rms_proxy(lambda st: law.eval(a * st - PICKUP_REST_OFFSET_MM) - rest, f0, PICKUP_FC)
+    eff_swing = max(swing * s ** velocity_exponent(m), 1e-6)
+    rms = rms_proxy(lambda st: law.eval(sign * eff_swing * st - PICKUP_REST_OFFSET_MM) - rest,
+                    f0, PICKUP_FC)
     law60 = law_for(60)
-    swing60 = pickup_swing_mm(60)
-    a60 = band_sign(60) * swing60
+    eff_ref = max(pickup_swing_mm(60) * s ** velocity_exponent(60), 1e-6)
     rest60 = law60.eval(-PICKUP_REST_OFFSET_MM)
-    rms_ref = rms_proxy(lambda st: law60.eval(a60 * st - PICKUP_REST_OFFSET_MM) - rest60,
+    rms_ref = rms_proxy(lambda st: law60.eval(-eff_ref * st - PICKUP_REST_OFFSET_MM) - rest60,
                         midi_to_freq(60), PICKUP_FC)
     flat_db = -20.0 * math.log10(rms / rms_ref)
     voicing_db = VOICING_SLOPE * max(m - 60.0, 0.0)
-    return math.pow(10.0, (TARGET_DB + flat_db + voicing_db + register_trim_db(m)) / 20.0)
+    vel_blend = v_norm ** 1.3
+    eff_trim = register_trim_db(m) * vel_blend
+    gain = math.pow(10.0, (TARGET_DB + flat_db + voicing_db + eff_trim) / 20.0)
+    return min(PICKUP_SENSITIVITY * gain * NORM / s15, 0.99)
 
 
 def rbj_bandpass_skirt(center, q, fs):
@@ -787,10 +827,11 @@ def emit():
         ratios = mode_ratios(mu)
         base = fundamental_decay_rate(m)
         decay_db = [base * r * r for r in ratios]
-        atten = dwell_attenuation(f0d, ratios)
         var = mode_amplitude_offsets(m)
         coup = spatial_coupling(mu, reed_length_mm(m))
-        amps = [DS_SCALE * BASE_MODE_AMPLITUDES[k] * atten[k] * var[k] * coup[k]
+        # Dwell applies at note-on (velocity-dependent); the table keeps the
+        # dwell-free amplitudes and the runtime multiplies the strike's filter.
+        amps = [DS_SCALE * BASE_MODE_AMPLITUDES[k] * var[k] * coup[k]
                 for k in range(NUM_MODES)]
         swing = pickup_swing_mm(m)
         law = law_for(m)
@@ -802,15 +843,18 @@ def emit():
             max_abs_s = max(max_abs_s, abs(lut[-1]))
         center = min(max(5.0 * f0d, 200.0), 2000.0)
         bq = rbj_bandpass_skirt(center, 0.7, FS)
-        onset_len = max(1, int(round(max(0.002, 1.0 / f0d) * FS)))
         build.append(dict(
             m=m, det=det, ratios=ratios, amps=amps,
             decay=[min(math.exp(-d / 8.686 / FS), 0.999999) for d in decay_db],
-            lut=lut, swing=swing, gain=output_gain(m, swing, law), bq=bq,
-            onset_len=onset_len,
+            lut=lut, swing=swing, bq=bq,
+            vel_exp=velocity_exponent(m),
+            drag_c=(air_drag_db_per_mm(m) / 8.686) * swing,
+            law=law,
         ))
 
     S15 = S15_CAP / max_abs_s
+    for b in build:  # strike gain curve needs the final law scale
+        b["osv"] = [strike_gain(b["m"], b["law"], b["swing"], i, S15) for i in range(16)]
     hp_c = solve_hp_c(SPEAKER_HP_HZ)
     lp_c = solve_lp_c(SPEAKER_LP_HZ)
     beta_q30 = int(round(math.pi * PICKUP_FC / FS * (1 << 30)))
@@ -844,25 +888,24 @@ def emit():
     w("")
     w("struct NoteData {")
     w(f"    opxy::i32 law[257];               // pickup source over the note's swing, Q31")
-    w(f"    opxy::i32 amps[{MODE_KEEP}];                // mode amplitudes (base x dwell x variation x coupling), Q31")
+    w(f"    opxy::i32 amps[{MODE_KEEP}];                // mode amplitudes (base x variation x coupling), Q31")
     w(f"    opxy::i32 decay[{MODE_KEEP}];               // per-sample multiplicative decay, Q31")
     w(f"    opxy::i32 decay2[{MODE_KEEP}];              // decay squared (half-rate decay), Q31")
     w(f"    opxy::u32 ratios_q24[{MODE_KEEP}];          // (beta_n/beta_1)^2, Q24")
-    w("    opxy::i32 out_scale;              // post-pickup voicing gain, Q31 (<= 0.99)")
+    w("    opxy::i32 out_scale_v[16];         // post-pickup gain per strike step (v=(i+1)/16), Q31 (<= 0.99)")
     w("    opxy::i32 ratio_eff;              // C_REED_RATIO / LAW_SCALE, Q31")
     w("    opxy::i32 detune;                 // per-note detune factor, Q30 (may exceed 1.0)")
     w("    opxy::i32 band;                   // +1 finger band above the reed (bass), -1 below")
     w("    opxy::i32 noise_b[4];             // bandpass b0/2, b2/2, -a1/2, -a2/2, Q31")
     w("    opxy::i32 noise_amp;              // burst amplitude 0.025, Q31")
     w("    opxy::i32 noise_decay;            // per-sample burst decay, Q31")
-    w("    opxy::u32 onset_len;              // onset ramp length, samples")
-    w("    opxy::u32 onset_inc;              // ramp phase increment per sample")
+    w("    double vel_exp;                   // velocity exponent for this reed (openwurli tables.rs)")
+    w("    double drag_c;                    // mode-0 air drag, nepers/s per unit amplitude")
     w("};")
     w("")
     w(f"const NoteData NOTE_DATA[{len(NOTES)}] = {{")
     for b in build:
         m = b["m"]
-        out_scale = min(PICKUP_SENSITIVITY * b["gain"] * NORM / S15, 0.99)
         ratio_eff = min(C_REED_RATIO / S15, 0.999)
         w(f"    {{  // MIDI {m} ({midi_to_freq(m):.2f} Hz, swing {b['swing']:.3f} mm, "
           f"band {'+' if band_sign(m) > 0 else '-'})")
@@ -875,7 +918,7 @@ def emit():
         w("        {" + ", ".join(str(q31(min(d * d, 0.999999))) for d in b["decay"][:MODE_KEEP]) + "},")
         rq = [min(int(round(r * (1 << 24))), 2147483647) for r in b["ratios"][:MODE_KEEP]]
         w("        {" + ", ".join(f"{v}u" for v in rq) + "},")
-        w(f"        {q31(out_scale)},")
+        w("        {" + ", ".join(str(q31(g)) for g in b["osv"]) + "},")
         w(f"        {q31(ratio_eff)},")
         w(f"        {int(round(b['det'] * (1 << 30)))},")
         w(f"        {1 if band_sign(m) > 0 else -1},")
@@ -883,8 +926,8 @@ def emit():
         w("        {" + ", ".join(str(q31(bq[k] / 2.0)) for k in ("b0", "b2", "a1", "a2")) + "},")
         w(f"        {q31(0.025)},")
         w(f"        {q31(math.exp(-1.0 / (0.003 * FS)))},")
-        w(f"        {b['onset_len']}u,")
-        w(f"        {int(round((1 << 31) / b['onset_len']))}u,")
+        w(f"        {b['vel_exp']!r},")
+        w(f"        {b['drag_c']!r},")
         w("    },")
     w("};")
     w("")
