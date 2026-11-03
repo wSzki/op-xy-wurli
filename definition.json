@@ -14,7 +14,7 @@
     "Cabinet": {"volume":0.8,"tremdepth":0.4,"tremrate":0.5111,"speaker":1}
   },
   "resources": {
-    "voiceBytes":112,"voiceAlignment":4,"voiceCapacity":8,"sharedBytes":0,
+    "voiceBytes":136,"voiceAlignment":4,"voiceCapacity":8,"sharedBytes":0,
     "outputPeakQ31":1073741824,
     "display":{"stateBytes":4,"stateAlignment":4,"paths":2,"points":64,"nodes":2,"texts":0,"palette":16}
   }

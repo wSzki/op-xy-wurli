@@ -4,14 +4,18 @@
 #include <opxy/q31.hpp>
 
 // wurli — a reduced fixed-point port of openwurli's Wurlitzer 200A physical
-// model (hal0zer0/openwurli, GPL-3.0) for the open-xy SDK. Velocity is fixed
-// at ff (the render callback carries none). Per-note coefficients are
+// model (hal0zer0/openwurli, GPL-3.0) for the open-xy SDK. Strike velocity
+// arrives through the optional note hook (1..127; 127 = ff when the SDK
+// provides none) and drives openwurli's strike model: sigmoid^register-
+// exponent reed excitation, dwell-filtered mode distribution, a longer
+// softer onset ramp (cos -> cos^2), quadratic attack noise, mode-0 air drag
+// and a velocity-aware post-pickup gain curve. Per-note coefficients are
 // generated (tools/gen_tables.py -> wurli_tables.h); the render loop is pure
 // Q31 arithmetic plus one log2 per block for pitch-to-MIDI.
 //
 // Signal chain per voice:
-//   7-mode modal reed (sine LUT + multiplicative decay)
-//   -> onset ramp (raised cosine over one period, 2 ms floor)
+//   5-mode modal reed (sine LUT + multiplicative decay)
+//   -> onset ramp (raised cosine over 1-2 periods, 2 ms floor; cos^2 at pp)
 //   -> attack-noise burst (LCG -> RBJ bandpass, 15 ms, 16-sample fade-in)
 //   -> electrostatic pickup (field-solved law LUT + one-pole network)
 //   -> tremolo (amplitude LFO)
@@ -55,8 +59,10 @@ inline void clear_voice(Voice& voice) {
     voice.tick = 0u;
 }
 
-// Note-on: quantize the pitch to a reed, then stage the voice. Runs inside the
-// first render block because start() does not receive the pitch.
+// Note-on: quantize the pitch to a reed, then stage the voice and its strike.
+// Runs inside the first render block because start() does not receive the
+// pitch. Strike staging follows openwurli's voice/hammer setup and runs in
+// float, like the per-block setup region below.
 inline void note_on(Voice& voice, opxy::u32 pitch0) {
     const double f0 = (double)pitch0 * (44100.0 / 4294967296.0);
     int midi = 33;
@@ -68,13 +74,71 @@ inline void note_on(Voice& voice, opxy::u32 pitch0) {
     const tabs::NoteData& nd = tabs::NOTE_DATA[midi - 33];
     clear_voice(voice);
     voice.midi = (opxy::u8)midi;
-    // The envelope chain carries the amplitude: E_k(0) = amps[k]; even ticks
-    // decay by decay^2.
+
+    // Strike velocity from the note hook (127 = ff, the default when the SDK
+    // provides no hook call). openwurli velocity_scurve (k = 1.5), normalized
+    // to 0..1, then raised to the reed's velocity exponent (tables.rs bell).
+    const float v = (float)voice.vel_raw / 127.0f;
+    const float e = 1.5f * (v - 0.5f);
+    const float s = e >= 0.0f ? 1.0f / (1.0f + math::exp_neg(e))
+                              : 1.0f / (1.0f + math::exp_pos(-e));
+    const float s0 = 1.0f / (1.0f + math::exp_pos(0.75f));
+    const float s1 = 1.0f / (1.0f + math::exp_neg(0.75f));
+    const float scurve = (s - s0) / (s1 - s0);
+    const float vel_scale = math::f_pow(scurve, (float)nd.vel_exp);
+
+    // Dwell (hammer.rs): ff holds the reed 0.75 cycles of the fundamental,
+    // pp a full cycle; the longer contact filters out more high modes. The
+    // normalized filter is 1.0 at mode 0; at velocity 127 it reconstructs the
+    // previous ff dwell (to float rounding) on the now dwell-free table.
+    float t_dwell = (0.75f + 0.25f * (1.0f - v)) / (float)f0;
+    if (t_dwell < 0.0003f) t_dwell = 0.0003f;
+    if (t_dwell > 0.020f) t_dwell = 0.020f;
+    float a[MODE_COUNT];
+    for (unsigned k = 0; k < MODE_COUNT; ++k) {
+        const double r = (double)nd.ratios_q24[k] / 16777216.0;
+        const double x = f0 * r * t_dwell;
+        a[k] = math::exp_neg((float)(x * x / 128.0));
+    }
+    for (unsigned k = MODE_COUNT; k > 0; --k)
+        a[k - 1] /= a[0];
+    // The envelope chain carries the amplitude: E_k(0) = amps[k] * dwell_k *
+    // vel_scale; even ticks decay by decay^2.
     for (unsigned k = 0; k < MODE_COUNT; ++k)
-        voice.mode_env[k] = nd.amps[k];
-    voice.noise_env = nd.noise_amp;
+        voice.mode_env[k] = (opxy::i32)((double)nd.amps[k] * a[k] * vel_scale + 0.5);
+
+    // Attack noise scales quadratically with the strike (0.025 at ff).
+    voice.noise_env = (opxy::i32)(nd.noise_amp * (double)v * v + 0.5);
     voice.noise_remaining = NOISE_LEN;
     voice.rng = (opxy::u32)midi * 2654435761u;
+
+    // Onset ramp: 1 period at ff, up to 2 at pp (2 ms floor), shaped cos ->
+    // cos^2 as the strike softens (blend weight 1 - v).
+    float ol = (1.0f + (1.0f - v)) / (float)f0;
+    if (ol < 0.002f) ol = 0.002f;
+    int len = math::round_nearest(ol * 44100.0f);
+    if (len < 1) len = 1;
+    voice.onset_len_v = (opxy::u32)len;
+    voice.onset_inc_v = (opxy::u32)(2147483648.0 / (double)len + 0.5);
+    const double w = (1.0 - (double)v) * 2147483648.0 + 0.5;
+    voice.onset_w_q31 = w > 2147483647.0 ? 2147483647 : (opxy::i32)w;
+
+    // Post-pickup gain: 16-step strike curve, linearly interpolated.
+    double pos = ((double)voice.vel_raw - 1.0) * (15.0 / 126.0);
+    if (pos < 0.0) pos = 0.0;
+    unsigned gi = (unsigned)pos;
+    double gf = pos - (double)gi;
+    if (gi > 14u) { gi = 14u; gf = 1.0; }
+    const double g0 = nd.out_scale_v[gi];
+    voice.out_gain_q31 = (opxy::i32)(g0 + gf * ((double)nd.out_scale_v[gi + 1] - g0) + 0.5);
+
+    // Mode-0 air drag for this strike: drag_c is nepers/s per unit amplitude,
+    // so the per-sample coefficient is drag_c / fs. The strike scaling is
+    // already inside the amplitude-bearing mode_env (A = A0 * E), whose square
+    // the render loop applies the coefficient to; no extra factor belongs here.
+    const double dk = nd.drag_c / 44100.0;
+    voice.drag_k_q31 = (opxy::i32)(dk * 2147483648.0 + 0.5);
+
     voice.net_r = (opxy::i32)(2147483648.0 * 1073741824.0
                               / (double)(1073741824 + tabs::BETA_Q30));
 }
@@ -87,12 +151,20 @@ inline void initialize(Voice& voice, Shared&, opxy::u32) {
     voice.note_pending = 0u;
     voice.trem_phase = 0u;
     voice.active = 0u;
+    voice.vel_raw = 127u;  // fresh voice = ff; the note hook may lower it
 }
 
 inline void start(Voice& voice, Shared&, opxy::u32) {
     clear_voice(voice);
     voice.note_pending = 1u;
     voice.active = 1u;
+}
+
+// The optional note hook: the adapter calls it between initialize and start
+// with the note's raw velocity (1..127). Store only — note_on() consumes it
+// on the first render block, so clear_voice() must not reset it.
+inline void note(Voice& voice, Shared&, opxy::u32 velocity) {
+    voice.vel_raw = velocity > 127u ? 127u : (opxy::u8)velocity;
 }
 
 inline void destroy(Voice& voice, Shared&, opxy::u32) {
@@ -148,16 +220,24 @@ inline void render(Voice& voice, Shared&, opxy::u32, opxy::Output output,
     if (vol_gain > 0x7fffffff) vol_gain = 0x7fffffff;
     // Per-note voicing gain folded into the block gain (one multiply saved
     // per sample; both factors are plain gains).
-    const opxy::i32 block_gain = opxy::q31::multiply(vol_gain, nd.out_scale);
+    const opxy::i32 block_gain = opxy::q31::multiply(vol_gain, voice.out_gain_q31);
 
     // ── sample loop ───────────────────────────────────────────────────────
     for (unsigned i = 0; i < opxy::block_frames; ++i) {
-        // Onset ramp: raised cosine, (1 - cos)/2 via the sine LUT quadrature.
+        // Onset ramp: raised cosine, (1 - cos)/2 via the sine LUT quadrature;
+        // softer strikes blend toward the square of the ramp (cos -> cos^2).
         opxy::i32 onset;
-        if (voice.onset_count < nd.onset_len) {
-            voice.onset_phase += nd.onset_inc;
+        if (voice.onset_count < voice.onset_len_v) {
+            voice.onset_phase += voice.onset_inc_v;
             const opxy::i32 c = sine_lut(voice.onset_phase + 0x40000000u);
-            onset = opxy::q31::add(0x40000000, -opxy::q31::half(c));
+            const opxy::i32 c1 = opxy::q31::add(0x40000000, -opxy::q31::half(c));
+            if (voice.onset_w_q31 != 0) {
+                const opxy::i32 c2 = opxy::q31::multiply(c1, c1);
+                onset = opxy::q31::add(c1, opxy::q31::multiply(voice.onset_w_q31,
+                                        opxy::q31::add(c2, -c1)));
+            } else {
+                onset = c1;
+            }
             ++voice.onset_count;
         } else {
             onset = 0x7fffffff;
@@ -172,6 +252,16 @@ inline void render(Voice& voice, Shared&, opxy::u32, opxy::Output output,
         if ((voice.tick & 1u) == 0u) {
             for (unsigned k = 0; k < MODE_COUNT; ++k)
                 voice.mode_env[k] = opxy::q31::multiply(voice.mode_env[k], nd.decay2[k]);
+            // Mode-0 air drag (openwurli), half-rate like the decay: the
+            // fundamental sheds energy at a rate quadratic in its amplitude.
+            // Doubling the coefficient is only a first-order two-sample
+            // approximation (the nonlinear recurrence is not exactly
+            // equivalent per second); e0 >= d0 always (drag_k << 1).
+            if (voice.drag_k_q31 != 0) {
+                const opxy::i32 e0 = voice.mode_env[0];
+                voice.mode_env[0] = e0 - opxy::q31::multiply(
+                    voice.drag_k_q31 << 1, opxy::q31::multiply(e0, e0));
+            }
         }
         for (unsigned k = 0; k < MODE_COUNT; ++k) {
             const opxy::i32 v = sine_lut(voice.mode_phase[k]);
