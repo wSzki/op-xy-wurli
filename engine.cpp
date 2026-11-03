@@ -29,9 +29,14 @@ const unsigned MODE_COUNT = 5;         // modes 6-7 dropped: -63/-66 dB, pre-app
 const opxy::u32 NOISE_LEN = 662u;      // round(0.015 s * 44100)
 const opxy::u32 NOISE_FADE = 16u;      // quadratic fade-in samples
 
-// Full-cycle sine lookup, nearest neighbor: the top 10 bits index SINE[1024].
+// Full-cycle sine lookup, linearly interpolated: the top 10 bits index
+// SINE[0..1023], the low 22 bits hold the fraction shifted up to Q31, and the
+// table's wrap point (SINE[1024] = 0) keeps index + 1 in range.
 inline opxy::i32 sine_lut(opxy::u32 phase) {
-    return tabs::SINE[phase >> 22];
+    const opxy::u32 index = phase >> 22;
+    const opxy::i32 fraction = (opxy::i32)((phase & 0x003fffffu) << 9);
+    const opxy::i32 first = tabs::SINE[index];
+    return first + opxy::q31::multiply(fraction, tabs::SINE[index + 1u] - first);
 }
 
 // Reset every sound field; storage also begins zeroed but initialize() owns it.
@@ -197,14 +202,6 @@ inline void render(Voice& voice, Shared&, opxy::u32, opxy::Output output,
     for (unsigned k = 0; k < MODE_COUNT; ++k)
         inc[k] = (opxy::u32)(((unsigned long long)pitch_det * nd.ratios_q24[k]) >> 24);
 
-    // Network reciprocal from the carried node capacitance. openwurli refines
-    // this per sample (one Newton step); per sample cost forced it to per
-    // block here. The stale-reciprocal error is a block-rate amplitude
-    // flutter of at most ~1.2% of the node's drift (-40 dB, inaudible; the
-    // m modulation itself is kept per sample).
-    voice.net_r = (opxy::i32)(2147483648.0 * 1073741824.0
-                              / (double)(voice.pickup_m_prev + tabs::BETA_Q30));
-
     const opxy::i32 trem_depth = parameters[1];
     const double trem_rate = 1.0 + 9.0 * ((double)parameters[2] / 2147483648.0);
     const opxy::u32 trem_inc = trem_depth != 0
@@ -243,12 +240,11 @@ inline void render(Voice& voice, Shared&, opxy::u32, opxy::Output output,
             onset = 0x7fffffff;
         }
 
-// Modal reed: nearest-neighbor LUT oscillators. The per-mode envelope
-        // carries the amplitude (E = amp * decay^n); the decay applies on even
-        // ticks with the squared coefficient, a staircase whose error is at
-        // most one decay step (~3e-5 relative, inaudible). The mode sum cannot
-        // overflow because the amplitudes are scaled so sum|amp| < 1.
-        opxy::i32 d = 0;
+        // Modal reed: five LUT oscillators whose per-mode envelope carries the
+        // amplitude (E = amp * decay^n). The decay applies on even ticks with
+        // the squared coefficient, a staircase whose error is at most one
+        // decay step (~3e-5 relative, inaudible). The mode sum cannot overflow
+        // because the amplitudes are scaled so sum|amp| < 1.
         if ((voice.tick & 1u) == 0u) {
             for (unsigned k = 0; k < MODE_COUNT; ++k)
                 voice.mode_env[k] = opxy::q31::multiply(voice.mode_env[k], nd.decay2[k]);
@@ -263,8 +259,16 @@ inline void render(Voice& voice, Shared&, opxy::u32, opxy::Output output,
                     voice.drag_k_q31 << 1, opxy::q31::multiply(e0, e0));
             }
         }
-        for (unsigned k = 0; k < MODE_COUNT; ++k) {
-            const opxy::i32 v = sine_lut(voice.mode_phase[k]);
+        // Fundamental: full amplitude, so the interpolated LUT's price buys the
+        // removal of its nearest-neighbour images. Modes 1..4 are >= 46 dB below
+        // the fundamental and decay quickly; their images stay below the
+        // spectral target (and the attack noise masks their onset), so they
+        // keep nearest-neighbour indexing.
+        const opxy::i32 v0 = sine_lut(voice.mode_phase[0]);
+        voice.mode_phase[0] += inc[0];
+        opxy::i32 d = opxy::q31::multiply(v0, voice.mode_env[0]);
+        for (unsigned k = 1; k < MODE_COUNT; ++k) {
+            const opxy::i32 v = tabs::SINE[voice.mode_phase[k] >> 22];
             voice.mode_phase[k] += inc[k];
             d += opxy::q31::multiply(v, voice.mode_env[k]);
         }
@@ -306,6 +310,15 @@ inline void render(Voice& voice, Shared&, opxy::u32, opxy::Output output,
         const opxy::i32 m = 0x40000000
             + opxy::q31::half(opxy::q31::multiply(s, nd.ratio_eff));
         const opxy::i32 m_avg = opxy::q31::half(m) + opxy::q31::half(voice.pickup_m_prev);
+        // Network reciprocal, one Newton step per sample: r <- r(2 - a*r),
+        // written as r += 2*r*(1 - a*r). q31::multiply(a_Q30, r_Q31) yields the
+        // product in Q30, hence a Q30 correction is added twice to reach r's
+        // Q31; doubling the denominator instead would overflow.
+        const opxy::i32 product_q30 = opxy::q31::multiply(
+            m_avg + tabs::BETA_Q30, voice.net_r);
+        const opxy::i32 correction = opxy::q31::multiply(
+            voice.net_r, 0x40000000 - product_q30);
+        voice.net_r = voice.net_r + correction + correction;
         const opxy::i32 t1 = opxy::q31::multiply(voice.pickup_w,
                                                  (m_avg - tabs::BETA_Q30) << 1);
         voice.pickup_w = opxy::q31::multiply(t1 - ds, voice.net_r);

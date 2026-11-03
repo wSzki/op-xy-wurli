@@ -17,6 +17,57 @@ opxy::u32 pitch_for_hz(double hz) {
     return (opxy::u32)(hz * 4294967296.0 / 44100.0 + 0.5);
 }
 
+// Spectral measurements: component power is a Hann-windowed I/Q sum
+// (sum re^2 + im^2, phase referenced to the window's first sample), so
+// volume and the window's gain cancel out of every ratio below.
+
+const double TWO_PI = 6.283185307179586476925286766559;
+
+// Power of the component at hz over samples [begin, end).
+double tone_power(const opxy::i32* sig, unsigned begin, unsigned end, double hz) {
+    const unsigned n = end - begin;
+    const double w = TWO_PI * hz / 44100.0;
+    double re = 0.0, im = 0.0;
+    for (unsigned i = 0; i < n; ++i) {
+        const double win = 0.5 - 0.5 * std::cos(TWO_PI * (double)i / (double)(n - 1));
+        const double v = (double)sig[begin + i] * win;
+        re += v * std::cos(w * (double)i);
+        im -= v * std::sin(w * (double)i);
+    }
+    return re * re + im * im;
+}
+
+// Fold a component frequency into 0..fs/2: a discrete-time component at
+// k*fs +- f is indistinguishable from f in a 44.1 kHz render.
+double fold_hz(double hz) {
+    hz = std::fmod(hz < 0.0 ? -hz : hz, 44100.0);
+    return hz > 22050.0 ? 44100.0 - hz : hz;
+}
+
+// The fundamental the engine actually renders: render() applies the note's
+// Q30 detune to the pitch word, then the mode-0 Q24 ratio to the phase
+// increment (engine.cpp's per-block setup). Returned in Hz at 44.1 kHz.
+double rendered_hz(opxy::u32 pitch0, const wurli::tabs::NoteData& nd) {
+    const opxy::u32 detuned =
+        (opxy::u32)(((unsigned long long)pitch0 * (opxy::u32)nd.detune) >> 30);
+    const opxy::u32 inc0 =
+        (opxy::u32)(((unsigned long long)detuned * nd.ratios_q24[0]) >> 24);
+    return (double)inc0 * (44100.0 / 4294967296.0);
+}
+
+// Harmonic richness: power at harmonics 2..8 over the fundamental's power in
+// the 100-300 ms window. False (ratio untouched) only if the fundamental is
+// silent; a clean tone with no harmonic power is valid and yields ratio 0.
+bool harmonic_ratio(const opxy::i32* sig, double f0, double* ratio) {
+    const double fund = tone_power(sig, 4410, 13230, f0);
+    double harm = 0.0;
+    for (unsigned h = 2; h <= 8; ++h)
+        harm += tone_power(sig, 4410, 13230, (double)h * f0);
+    if (!(fund > 0.0)) return false;
+    *ratio = harm / fund;
+    return true;
+}
+
 void fill_params(opxy::i32* p, double vol, double depth, double rate, double speaker) {
     p[0] = q31_of(vol);
     p[1] = q31_of(depth);
@@ -187,14 +238,17 @@ int main() {
     // 8/9. Velocity dynamics and timbre: note 60, ff vs a soft strike (20).
     // Dynamics: the reed excitation (sigmoid^exponent) makes the soft strike
     // much quieter in RMS over the first 300 ms. Timbre: the shorter ff dwell
-    // passes more high modes and a louder attack burst, so ff has more zero
-    // crossings over 1.5-300 ms.
+    // and deeper pickup-law traversal lift the harmonics, so compare the
+    // normalized harmonic richness (power at harmonics 2..8 over the
+    // fundamental's power, 100-300 ms) instead of zero crossings: volume
+    // cancels out, so the metric measures timbre alone.
     {
         static wurli::Voice vff, vpp;
         static opxy::i32 sff[207 * opxy::block_frames], spp[207 * opxy::block_frames];
+        const opxy::u32 p60 = pitch_for_hz(261.6255653);
         fill_params(params, 0.65, 0.0, 0.5111, 0.0);
-        run(vff, params, pitch_for_hz(261.6255653), 207, sff, nullptr);
-        run(vpp, params, pitch_for_hz(261.6255653), 207, spp, nullptr, 20);
+        run(vff, params, p60, 207, sff, nullptr);
+        run(vpp, params, p60, 207, spp, nullptr, 20);
         double rff = 0.0, rpp = 0.0;
         const unsigned n = 207 * opxy::block_frames;
         for (unsigned i = 0; i < n; ++i) {
@@ -206,13 +260,23 @@ int main() {
         check(rff > 8.0 * rpp && rpp > 0.0, "velocity dynamics (ff vs pp-20, 300 ms)");
         std::printf("     rms ratio ff/pp: %.2f (%.1f dB)\n", rff / rpp,
                     20.0 * std::log10(rff / rpp));
-        long zff = 0, zpp = 0;
-        for (unsigned i = 65; i < 13000; ++i) {
-            zff += (sff[i - 1] < 0) != (sff[i] < 0) ? 1 : 0;
-            zpp += (spp[i - 1] < 0) != (spp[i] < 0) ? 1 : 0;
-        }
-        check(zff > zpp, "velocity timbre (ff brighter than pp-20)");
-        std::printf("     zero crossings 1.5-300 ms: ff %ld, pp %ld\n", zff, zpp);
+
+        const double f0 = rendered_hz(p60, wurli::tabs::NOTE_DATA[60 - 33]);
+        double hff = 0.0, hpp = 0.0;
+        const bool okff = harmonic_ratio(sff, f0, &hff);
+        const bool okpp = harmonic_ratio(spp, f0, &hpp);
+        check(okff && okpp && hff > 16.0 * hpp,
+              "velocity timbre (ff harmonic richness > 16x pp-20)");
+        if (!okff || !okpp)
+            std::printf("     harmonic ratio: no fundamental power\n");
+        else if (hff > 0.0 && hpp > 0.0)
+            std::printf("     harmonic ratio h2-8/h1 100-300 ms: ff %.2f dB, "
+                        "pp %.2f dB (contrast %.2f dB)\n",
+                        10.0 * std::log10(hff), 10.0 * std::log10(hpp),
+                        10.0 * std::log10(hff / hpp));
+        else
+            std::printf("     harmonic ratio h2-8/h1 100-300 ms: ff %g, pp %g "
+                        "(linear; zero harmonic power)\n", hff, hpp);
     }
 
     // 10. Default strike is ff: no hook call must equal an explicit note(127)
@@ -269,6 +333,49 @@ int main() {
         if (nonzero)
             std::printf("     drop 0.10-0.20 s -> 1.5-2.0 s: ff %.2f dB, pp %.2f dB\n",
                         drop_ff, drop_pp);
+    }
+
+    // 12. Spectral artifacts: render A4 (note 69) at ff, dry (no tremolo or
+    // speaker). Four non-harmonic components must each stay 80 dB below the
+    // fundamental: the block-rate pickup-reciprocal flutter (fs/64 = 689.06 Hz
+    // and its sideband folded about the second harmonic) and the 1024-point
+    // sine table's phase images at 1023*f0 and 1025*f0 folded into 0..fs/2.
+    {
+        static wurli::Voice voice;
+        static opxy::i32 sig[207 * opxy::block_frames];
+        const opxy::u32 p69 = pitch_for_hz(440.0);
+        fill_params(params, 0.65, 0.0, 0.5111, 0.0);
+        run(voice, params, p69, 207, sig, nullptr);
+        const double f0 = rendered_hz(p69, wurli::tabs::NOTE_DATA[69 - 33]);
+        const double targets[4] = {
+            std::fabs(44100.0 / 64.0 - 2.0 * f0),
+            44100.0 / 64.0,
+            fold_hz(1023.0 * f0),
+            fold_hz(1025.0 * f0),
+        };
+        const char* const names[4] = {
+            "block sideband", "block rate", "sine image 1023", "sine image 1025",
+        };
+        const double fund = tone_power(sig, 4410, 13230, f0);
+        bool ok = fund > 0.0;
+        for (unsigned t = 0; t < 4; ++t) {
+            const double p = tone_power(sig, 4410, 13230, targets[t]);
+            ok = ok && p < 1e-8 * fund;
+            if (fund > 0.0 && p > 0.0)
+                std::printf("     spur %s at %.2f Hz: %.2f dBc, power %.3e\n",
+                            names[t], targets[t], 10.0 * std::log10(p / fund), p);
+            else if (fund > 0.0)
+                std::printf("     spur %s at %.2f Hz: zero power (-inf dBc)\n",
+                            names[t], targets[t]);
+            else
+                std::printf("     spur %s at %.2f Hz: power %.3e (no fundamental)\n",
+                            names[t], targets[t], p);
+        }
+        check(ok, "no block-rate or sine-table image spurs (each < -80 dBc, A4 ff)");
+        if (fund > 0.0)
+            std::printf("     fundamental %.3f Hz, power %.3e\n", f0, fund);
+        else
+            std::printf("     no fundamental power at %.3f Hz\n", f0);
     }
 
     return failures == 0 ? 0 : 1;
