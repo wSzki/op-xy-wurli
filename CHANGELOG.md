@@ -1,0 +1,12 @@
+# Wurli changelog
+
+## 2026-12-29
+
+- Added Dry, Tremolo and Cabinet to the native preset browser with Velocity set to Auto.
+- Replaced the reed outlines with a 64-key Wurlitzer 200A. A silver panel above the keys holds four knobs and two front-facing speaker grilles, leaving the rolled hood clear. The local native SDK shows which keys you hold. This display change does not affect the sound.
+- The SDK now adds +6 dB to native output after rendering. Engine output gain stays at unity, and the workbench preview is unchanged.
+
+## 2026-12-12
+
+- Hard strikes no longer overflow the pickup and filter calculations. The speaker filters stay active at zero mix, so raising Speaker during a held note uses the current sound.
+- The native default and preview both start with Velocity at Auto (`0`). A fixed strike stays constant until the next note. [Dry, Tremolo and Cabinet](README.md) remain workbench-only presets.
