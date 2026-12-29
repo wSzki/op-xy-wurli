@@ -806,5 +806,40 @@ int main() {
         }
     }
 
+    // 24. Straddle both whole-unit boundaries in the pickup/speaker product.
+    {
+        const long long unit = 1LL << 31;
+        bool exact = true;
+        for (long long edge : {-unit, unit})
+            for (int offset : {-1, 0, 1})
+                for (int gain : {-0x7fffffff - 1, 1, 0x40000001, 0x7fffffff})
+                    exact &= wurli::scaled_delta(edge + offset, gain) == product(edge + offset, gain);
+        check(exact, "filter differences preserve wide rounding across both Q31 boundaries");
+    }
+
+    // 25. The original 1..10 Hz mapping, including adjacent Rate words
+    // on opposite sides of a rounding threshold and a pause at zero Depth.
+    {
+        wurli::Voice v{};
+        wurli::initialize(v, shared_storage(), 1);
+        wurli::start(v, shared_storage(), 1);
+        opxy::u32 phase = 0;
+        bool exact = true;
+        for (int rate : {0, 2330, 2331, 0x40000000, 1908873128, 1908873129, 0x7fffffff}) {
+            fill_params(params, VEL_AUTO, 1.0, 0.0, 0.0);
+            params[2] = rate;
+            const double hz = 1.0 + 9.0 * (rate / 2147483648.0);
+            for (int depth : {1, 0, 1}) {
+                params[1] = depth ? 0x7fffffff : 0;
+                opxy::i32 block[opxy::block_frames];
+                render_into(v, params, pitch_for_hz(440.0), 0, 1, block);
+                if (depth)
+                    phase += opxy::block_frames * (opxy::u32)(hz * 4294967296.0 / 44100.0 + 0.5);
+                exact &= v.trem_phase == phase;
+            }
+        }
+        check(exact, "tremolo preserves phase through Rate changes and zero Depth");
+    }
+
     return failures == 0 ? 0 : 1;
 }

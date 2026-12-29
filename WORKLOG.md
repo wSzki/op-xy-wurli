@@ -2,6 +2,11 @@
 
 ## 2026-12-29
 
+Keep the original eight voices and all five reed modes. Split pickup and
+speaker differences into whole units and a nonnegative fraction, preserving
+the full product and its rounding. Compute the 1–10 Hz tremolo increment
+as an integer quotient with the same round-to-nearest boundaries.
+
 Recovered the December 12 working tree from the private `active.tar.zst`
 archive and verified its files against `active.sha256`. The Git commit alone
 does not contain these changes. Kept the engine and generated tables intact.

@@ -35,9 +35,12 @@ const opxy::u32 NOISE_FADE = 16u;      // quadratic fade-in samples
 // with a coefficient need not fit even in 64 bits. Split off whole units
 // before multiplying; only the fractional product needs Q31 truncation.
 inline opxy::i64 scaled_delta(opxy::i64 delta, opxy::i32 gain) {
-    const opxy::i64 unit = 1LL << 31;
-    const opxy::i32 whole = (opxy::i32)(delta / unit);
-    const opxy::i32 fraction = (opxy::i32)(delta % unit);
+    // Bias by four units so even the most negative three-term difference
+    // splits with a shift and mask. Subtract the bias from the whole part.
+    // Moving whole units out of the fraction preserves floor(delta*gain/2^31).
+    const unsigned long long biased = (unsigned long long)(delta + (4LL << 31));
+    const opxy::i32 whole = (opxy::i32)(biased >> 31) - 4;
+    const opxy::i32 fraction = (opxy::i32)(biased & 0x7fffffffu);
     return opxy::q31::wide(whole, gain) + opxy::q31::multiply(fraction, gain);
 }
 
@@ -237,9 +240,11 @@ inline void render(Voice& voice, Shared&, opxy::u32, opxy::Output output,
     mode_increments(nd, last_pitch, inc);
 
     const opxy::i32 trem_depth = parameters[1];
-    const double trem_rate = 1.0 + 9.0 * ((double)parameters[2] / 2147483648.0);
+    // Round (2^32 + 18 * Rate) / 44100 for a normalized Q31 Rate.
+    // After adding half the denominator, divide both by 18: the discarded
+    // 4/18 of a numerator unit cannot change the final integer quotient.
     const opxy::u32 trem_inc = trem_depth != 0
-        ? (opxy::u32)(trem_rate * 4294967296.0 / 44100.0 + 0.5) : 0u;
+        ? ((opxy::u32)parameters[2] + 238610519u) / 2450u : 0u;
     const opxy::i32 speaker_p = parameters[3];
 
     // No output pot: the signal leaves at unity through the per-note voicing
