@@ -45,15 +45,15 @@ double fold_hz(double hz) {
     return hz > 22050.0 ? 44100.0 - hz : hz;
 }
 
-// The fundamental the engine actually renders: render() applies the note's
-// Q30 detune to the pitch word, then the mode-0 Q24 ratio to the phase
-// increment (engine.cpp's pitch-word setup). Returned in Hz at 44.1 kHz.
+// The two fixed-point products truncate separately, including the wrap to
+// a 32-bit pitch word between them.
+opxy::u32 reference_increment(opxy::u32 pitch, const wurli::tabs::NoteData& nd, unsigned k) {
+    const opxy::u32 detuned = (opxy::u32)(((unsigned long long)pitch * nd.detune) >> 30);
+    return (opxy::u32)(((unsigned long long)detuned * nd.ratios_q24[k]) >> 24);
+}
+
 double rendered_hz(opxy::u32 pitch0, const wurli::tabs::NoteData& nd) {
-    const opxy::u32 detuned =
-        (opxy::u32)(((unsigned long long)pitch0 * (opxy::u32)nd.detune) >> 30);
-    const opxy::u32 inc0 =
-        (opxy::u32)(((unsigned long long)detuned * nd.ratios_q24[0]) >> 24);
-    return (double)inc0 * (44100.0 / 4294967296.0);
+    return (double)reference_increment(pitch0, nd, 0) * (44100.0 / 4294967296.0);
 }
 
 // Harmonic richness: power at harmonics 2..8 over the fundamental's power in
@@ -169,15 +169,15 @@ void held_c2_pitch_step() {
     const long long one = 1LL << 31, beta = wurli::tabs::BETA_Q30;
     const auto limit = [](long long x) { return std::max(-one, std::min(one - 1, x)); };
     bool aligned = true, rising = false, falling = false, wide_feedback = false;
+    bool sustain = true, distinguishes_unity = false;
     bool network = true, speaker = true, audio = true;
     const opxy::i32 mixes[] = {0, 0x40000000, 0x7fffffff};
     for (auto mix : mixes) {
         opxy::i32 params[opxy::parameter_slots] = {};
         params[3] = mix;
         long long s = 0, m = 0, r = 0, w = 0, hp = 0, lp = 0;
-        // Keep 1308 C2 samples, trading leading silence for one extra retuned
-        // sample at a time. At each block end we can read the real LUT source
-        // without duplicating the reed synthesis or adding a probe to render().
+        // Trade leading silence for one extra retuned sample at a time,
+        // always after the same 1308 C2 samples.
         for (unsigned steps = 0; steps <= 36; ++steps) {
             wurli::Voice v{};
             wurli::initialize(v, shared_storage(), 1);
@@ -197,6 +197,27 @@ void held_c2_pitch_step() {
                 s = v.pickup_s_prev; m = v.pickup_m_prev; r = v.net_r;
                 w = v.pickup_w; hp = v.speaker_hpf; lp = v.speaker_lpf;
                 continue;
+            }
+            // Reconstruct the last noise-free reed sample. A positive sum
+            // loses one bit-unit even at the maximum Q31 onset gain.
+            if (mix == 0) {
+                long long d = 0;
+                for (unsigned k = 0; k < 5; ++k) {
+                    const opxy::u32 phase = 1308u * reference_increment(c2, reed, k)
+                        + (steps - 1) * reference_increment(0x20000000u, reed, k);
+                    const unsigned j = phase >> 22;
+                    long long wave = wurli::tabs::SINE[j];
+                    if (!k) wave += ((wurli::tabs::SINE[j + 1] - wave) * (phase & 0x3fffffu)) >> 22;
+                    d += product(wave, v.mode_env[k]);
+                }
+                const auto source = [&](long long displacement) {
+                    const long long pos = one / 2 + (displacement >> 1);  // C2: positive band
+                    const unsigned j = pos >> 23;
+                    return reed.law[j] + (((pos & 0x7fffff) * (reed.law[j + 1] - reed.law[j])) >> 23);
+                };
+                const long long expected = source(product(d, one - 1));
+                distinguishes_unity |= expected != source(d);
+                sustain &= v.pickup_s_prev == expected;
             }
             const long long ds = v.pickup_s_prev - s;
             rising |= ds >= one;
@@ -220,6 +241,7 @@ void held_c2_pitch_step() {
     }
     check(aligned && rising && falling && wide_feedback,
           "held ff C2 near 15/16: step 0x20000000 crosses both Q31 difference limits");
+    check(sustain && distinguishes_unity, "sustain retains the maximum Q31 onset multiply");
     check(network, "pickup feedback matches the wide reference after reciprocal scaling");
     check(speaker, "speaker poles match the wide reference at every mix");
     check(audio, "retuned C2 keeps the reference polarity and half-scale ceiling");
@@ -605,8 +627,12 @@ int main() {
         }
         check(prefix_matches && bend_audible, "bend changes audio inside its first block");
         bool same_phase = true;
-        for (unsigned k = 0; k < 5; ++k)
-            same_phase &= gliding.mode_phase[k] == held.mode_phase[k];
+        const auto& reed = wurli::tabs::NOTE_DATA[57 - 33];
+        for (unsigned k = 0; k < 5; ++k) {
+            opxy::u32 phase = n * reference_increment(lo, reed, k);
+            for (auto word : bend) phase += n * reference_increment(word, reed, k);
+            same_phase &= gliding.mode_phase[k] == phase && held.mode_phase[k] == phase;
+        }
         check(same_phase && gliding.midi == 57 && held.midi == 57,
               "all five modes follow the pitch words without replacing the struck A3 reed");
     }
@@ -839,6 +865,47 @@ int main() {
             }
         }
         check(exact, "tremolo preserves phase through Rate changes and zero Depth");
+    }
+
+    // 26. A 41-sample delay puts the end of the treble ramp just after a
+    // block boundary and the end of the noise burst just before another.
+    {
+        const unsigned n = opxy::block_frames, blocks = 32, lead = 41;
+        const opxy::u32 c7 = pitch_for_hz(2093.0045), c0 = pitch_for_hz(16.351598);
+        opxy::i32 direct[blocks * n], delayed[(blocks + 1) * n];
+        opxy::u32 pitch[n];
+        wurli::Voice a{}, b{};
+        fill_params(params, VEL_AUTO, 0.0, 0.0, 0.5);
+        run(a, params, c7, blocks, direct, nullptr, 64);
+        run(b, params, c7, 0, nullptr, nullptr, 64);
+        for (unsigned i = 0; i < n; ++i) pitch[i] = i < lead ? 0u : c7;
+        wurli::render(b, shared_storage(), 1, delayed, params, pitch);
+        render_into(b, params, c7, 1, blocks, delayed);
+        bool tail = a.mode_env[0] > 0;
+        for (unsigned k = 1; k < 5; ++k) tail &= a.mode_env[k] == 0;
+        check(tail && same_samples(direct, delayed + lead, blocks),
+              "attack and sustain match across blocks through exact-zero upper envelopes");
+
+        // C0 uses the lowest reed with a capped hammer dwell: all five
+        // modes sound again. Apply unsigned extremes only after the strike.
+        wurli::note(a, shared_storage(), 127);
+        wurli::start(a, shared_storage(), 1);
+        render_into(a, params, c0, 0, 1, direct);
+        run(b, params, c0, 2, delayed, nullptr);
+        check(same_samples(direct, delayed, 1), "retrigger after mode decay matches a fresh strike");
+        const auto& reed = wurli::tabs::NOTE_DATA[0];
+        const opxy::u32 words[] = {0x80000000u, 0x7fffffffu, 0x80000001u,
+                                   0xfedcba98u, 0xffffffffu, 0u, 0xc0000001u};
+        for (unsigned i = 0; i < n; ++i) pitch[i] = words[i % 7];
+        wurli::render(a, shared_storage(), 1, direct + n, params, pitch);
+        bool exact = true;
+        for (unsigned k = 0; k < 5; ++k) {
+            opxy::u32 phase = n * reference_increment(c0, reed, k);
+            for (auto word : pitch) phase += reference_increment(word, reed, k);
+            exact &= a.mode_env[k] > 0 && a.mode_phase[k] == phase;
+        }
+        check(exact && !same_samples(direct + n, delayed + n, 1),
+              "unsigned bends change the audio and advance all five live modes exactly");
     }
 
     return failures == 0 ? 0 : 1;

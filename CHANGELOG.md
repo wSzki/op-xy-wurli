@@ -2,6 +2,7 @@
 
 ## 2026-12-29
 
+- Optimized pitch bends and sustained notes without shortening the decay. The engine skips overtones only at exactly zero amplitude. Host comparisons matched the previous audio sample for sample across all 127 velocities.
 - Added Dry, Tremolo and Cabinet to the native preset browser with Velocity set to Auto.
 - Replaced the reed outlines with a 64-key Wurlitzer 200A. A silver panel above the keys holds four knobs and two front-facing speaker grilles, leaving the rolled hood clear. The local native SDK shows which keys you hold. This display change does not affect the sound.
 - The SDK now adds +6 dB to native output after rendering. Engine output gain stays at unity, and the workbench preview is unchanged.
