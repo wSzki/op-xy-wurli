@@ -1,6 +1,7 @@
 // The machine's own sound checks, compiled for the host and run by
 // python sdk.py test --machine <folder>.
 #include "../engine.cpp"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -18,8 +19,8 @@ opxy::u32 pitch_for_hz(double hz) {
 }
 
 // Spectral measurements: component power is a Hann-windowed I/Q sum
-// (sum re^2 + im^2, phase referenced to the window's first sample), so
-// volume and the window's gain cancel out of every ratio below.
+// (sum re^2 + im^2, phase referenced to the window's first sample), so any
+// gain and the window's gain cancel out of every ratio below.
 
 const double TWO_PI = 6.283185307179586476925286766559;
 
@@ -46,7 +47,7 @@ double fold_hz(double hz) {
 
 // The fundamental the engine actually renders: render() applies the note's
 // Q30 detune to the pitch word, then the mode-0 Q24 ratio to the phase
-// increment (engine.cpp's per-block setup). Returned in Hz at 44.1 kHz.
+// increment (engine.cpp's pitch-word setup). Returned in Hz at 44.1 kHz.
 double rendered_hz(opxy::u32 pitch0, const wurli::tabs::NoteData& nd) {
     const opxy::u32 detuned =
         (opxy::u32)(((unsigned long long)pitch0 * (opxy::u32)nd.detune) >> 30);
@@ -56,20 +57,43 @@ double rendered_hz(opxy::u32 pitch0, const wurli::tabs::NoteData& nd) {
 }
 
 // Harmonic richness: power at harmonics 2..8 over the fundamental's power in
-// the 100-300 ms window. False (ratio untouched) only if the fundamental is
+// the selected window. False (ratio untouched) only if the fundamental is
 // silent; a clean tone with no harmonic power is valid and yields ratio 0.
-bool harmonic_ratio(const opxy::i32* sig, double f0, double* ratio) {
-    const double fund = tone_power(sig, 4410, 13230, f0);
+bool harmonic_ratio(const opxy::i32* sig, double f0, unsigned begin, unsigned end, double* ratio) {
+    const double fund = tone_power(sig, begin, end, f0);
     double harm = 0.0;
     for (unsigned h = 2; h <= 8; ++h)
-        harm += tone_power(sig, 4410, 13230, (double)h * f0);
+        harm += tone_power(sig, begin, end, (double)h * f0);
     if (!(fund > 0.0)) return false;
     *ratio = harm / fund;
     return true;
 }
 
-void fill_params(opxy::i32* p, double vol, double depth, double rate, double speaker) {
-    p[0] = q31_of(vol);
+// Slot 0 is the velocity knob: an enum of 128 choices, 0 = Auto (follow the
+// incoming note velocity; 127 without a hook call), 1..127 = a fixed raw
+// strike amount, latched once at note onset. The SDK stores a choice's
+// middle word; the engine reads the knob as word >> 24 (negative words
+// clamp down to Auto), so choice c owns every word in
+// [c << 24, (c + 1) << 24). The canonical centre of choice c is its bin's
+// midpoint.
+const unsigned VEL_AUTO = 0;
+
+opxy::i32 velocity_word(unsigned choice) {
+    return (opxy::i32)(((unsigned long long)choice << 24) + 0x800000ull);
+}
+
+// Choice c's bin: bottom and top edge words of [c << 24, (c + 1) << 24).
+// Choice 0's bottom edge is the raw word 0; choice 127's top edge is the
+// raw full-scale word 0x7fffffff.
+opxy::i32 velocity_bin_edge(unsigned choice, bool top) {
+    const unsigned long long base = (unsigned long long)choice << 24;
+    return (opxy::i32)(top ? base + 0xffffffull : base);
+}
+
+// depth/rate/speaker keep their meanings; slot 0 carries the knob word.
+void fill_params(opxy::i32* p, unsigned velocity_choice,
+                 double depth, double rate, double speaker) {
+    p[0] = velocity_word(velocity_choice);
     p[1] = q31_of(depth);
     p[2] = q31_of(rate);
     p[3] = q31_of(speaker);
@@ -105,6 +129,26 @@ void run(wurli::Voice& voice, opxy::i32* params, opxy::u32 pitch_hz_pitch,
     }
 }
 
+// Renders blocks [begin, begin + count) into storage, for sequences that
+// move parameters or strike again between blocks.
+void render_into(wurli::Voice& voice, opxy::i32* params, opxy::u32 pitch_hz_pitch,
+                 unsigned begin, unsigned count, opxy::i32* storage) {
+    opxy::u32 pitch[opxy::block_frames];
+    for (unsigned i = 0; i < opxy::block_frames; ++i) pitch[i] = pitch_hz_pitch;
+    opxy::i32 out[opxy::block_frames];
+    for (unsigned b = 0; b < count; ++b) {
+        wurli::render(voice, shared_storage(), 1, out, params, pitch);
+        for (unsigned i = 0; i < opxy::block_frames; ++i)
+            storage[(begin + b) * opxy::block_frames + i] = out[i];
+    }
+}
+
+bool same_samples(const opxy::i32* a, const opxy::i32* b, unsigned blocks) {
+    for (unsigned i = 0; i < blocks * opxy::block_frames; ++i)
+        if (a[i] != b[i]) return false;
+    return true;
+}
+
 int failures = 0;
 
 void check(bool ok, const char* what) {
@@ -112,24 +156,113 @@ void check(bool ok, const char* what) {
     if (!ok) ++failures;
 }
 
+// Host oracle: a direct 128-bit product has room for three signed Q31 terms
+// times a coefficient. Arithmetic shift floors negative products as on the DSP.
+long long product(long long x, long long k) {
+    return (long long)(((__int128)x * k) >> 31);
+}
+
+void held_c2_pitch_step() {
+    const unsigned n = opxy::block_frames, blocks = 21;
+    const opxy::u32 c2 = pitch_for_hz(65.406391325);
+    const auto& reed = wurli::tabs::NOTE_DATA[36 - 33];
+    const long long one = 1LL << 31, beta = wurli::tabs::BETA_Q30;
+    const auto limit = [](long long x) { return std::max(-one, std::min(one - 1, x)); };
+    bool aligned = true, rising = false, falling = false, wide_feedback = false;
+    bool network = true, speaker = true, audio = true;
+    const opxy::i32 mixes[] = {0, 0x40000000, 0x7fffffff};
+    for (auto mix : mixes) {
+        opxy::i32 params[opxy::parameter_slots] = {};
+        params[3] = mix;
+        long long s = 0, m = 0, r = 0, w = 0, hp = 0, lp = 0;
+        // Keep 1308 C2 samples, trading leading silence for one extra retuned
+        // sample at a time. At each block end we can read the real LUT source
+        // without duplicating the reed synthesis or adding a probe to render().
+        for (unsigned steps = 0; steps <= 36; ++steps) {
+            wurli::Voice v{};
+            wurli::initialize(v, shared_storage(), 1);
+            wurli::note(v, shared_storage(), 127);
+            wurli::start(v, shared_storage(), 1);
+            opxy::i32 out[n];
+            opxy::u32 pitch[n];
+            for (unsigned b = 0; b < blocks; ++b) {
+                for (unsigned i = 0; i < n; ++i) {
+                    const unsigned frame = b * n + i;
+                    pitch[i] = frame < 36 - steps ? 0u : frame < blocks * n - steps ? c2 : 0x20000000u;
+                }
+                wurli::render(v, shared_storage(), 1, out, params, pitch);
+            }
+            if (!steps) {
+                aligned &= v.midi == 36 && v.mode_phase[0] > 0xef000000u && v.mode_phase[0] < 0xf1000000u;
+                s = v.pickup_s_prev; m = v.pickup_m_prev; r = v.net_r;
+                w = v.pickup_w; hp = v.speaker_hpf; lp = v.speaker_lpf;
+                continue;
+            }
+            const long long ds = v.pickup_s_prev - s;
+            rising |= ds >= one;
+            falling |= ds < -one;
+            s = v.pickup_s_prev;
+            const long long next_m = one / 2 + (product(s, reed.ratio_eff) >> 1);
+            const long long avg = m / 2 + next_m / 2;
+            m = next_m;
+            r += 2 * product(r, one / 2 - product(avg + beta, r));
+            const long long feedback = product(w, 2 * (avg - beta)) - ds;
+            wide_feedback |= feedback >= one || feedback < -one;
+            w = limit(product(feedback, r));
+            network &= v.pickup_w == w && v.net_r == r;
+            const long long high = w - hp;
+            hp = w - product(high, wurli::tabs::SPEAKER_HP_C);
+            lp = limit(lp + product(high - lp, wurli::tabs::SPEAKER_LP_C));
+            speaker &= v.speaker_hpf == hp && v.speaker_lpf == lp;
+            const long long sample = product(w + product(lp - w, mix), reed.out_scale_v[15]);
+            audio &= out[n - 1] == std::max(-one / 2, std::min(one / 2, sample));
+        }
+    }
+    check(aligned && rising && falling && wide_feedback,
+          "held ff C2 near 15/16: step 0x20000000 crosses both Q31 difference limits");
+    check(network, "pickup feedback matches the wide reference after reciprocal scaling");
+    check(speaker, "speaker poles match the wide reference at every mix");
+    check(audio, "retuned C2 keeps the reference polarity and half-scale ceiling");
+}
+
 }  // namespace
 
 int main() {
     static opxy::i32 params[opxy::parameter_slots];
 
+    // Reference strikes for the velocity-knob checks, filled by check 18 and
+    // read by 19: choice k's dry note-60 render, 16 blocks.
+    static opxy::i32 ref_strike[128][16 * opxy::block_frames];
+
     // 1. Sounding + bounded at A4, defaults.
     {
         static wurli::Voice voice;
         static opxy::i32 sig[690 * opxy::block_frames];
-        fill_params(params, 0.65, 0.5, 0.5111, 0.0);
+        fill_params(params, VEL_AUTO, 0.5, 0.5111, 0.0);
         run(voice, params, pitch_for_hz(440.0), 690, sig, nullptr);
         bool sounding = false, bounded = true;
+        long long sum = 0;
+        double attack = 0.0, body = 0.0;
         for (unsigned i = 0; i < 690 * opxy::block_frames; ++i) {
             sounding = sounding || sig[i] != 0;
             bounded = bounded && sig[i] >= -PEAK_DECLARED && sig[i] <= PEAK_DECLARED;
+            sum += sig[i];
+            if (i < opxy::block_frames) attack += (double)sig[i] * sig[i];
+            if (i >= 640 && i < 704) body += (double)sig[i] * sig[i];
         }
         check(sounding, "sounding (A4, defaults)");
         check(bounded, "bounded by the declared peak");
+        check(std::fabs((double)sum) < 0.001 * PEAK_DECLARED * 690 * opxy::block_frames,
+              "A4 DC below 0.1% of the declared peak");
+        check(attack > 0.0 && attack < body, "A4 attack ramps into the sounding note");
+        const double a4 = tone_power(sig, 4410, 13230, 440.0);
+        check(a4 > 100 * (tone_power(sig, 4410, 13230, 415.305) + tone_power(sig, 4410, 13230, 466.164)),
+              "A4 pitch dominates both neighbouring semitones");
+        wurli::destroy(voice, shared_storage(), 1);
+        render_into(voice, params, pitch_for_hz(440.0), 0, 1, sig);
+        bool silent = true;
+        for (unsigned i = 0; i < opxy::block_frames; ++i) silent &= sig[i] == 0;
+        check(silent, "destroyed voice writes a silent block after a sounding A4");
     }
 
     // 2. Registers: 55 Hz, 262.63 Hz, 2093 Hz all sound within a second.
@@ -140,7 +273,7 @@ int main() {
             opxy::i32 out[opxy::block_frames];
             opxy::u32 pitch[opxy::block_frames];
             for (unsigned i = 0; i < opxy::block_frames; ++i) pitch[i] = pitch_for_hz(hz[r]);
-            fill_params(params, 0.65, 0.5, 0.5111, 0.0);
+            fill_params(params, VEL_AUTO, 0.5, 0.5111, 0.0);
             wurli::initialize(voice, shared_storage(), 1);
             wurli::start(voice, shared_storage(), 1);
             bool sounding = false;
@@ -161,7 +294,7 @@ int main() {
         opxy::u32 pitch[opxy::block_frames];
         for (unsigned i = 0; i < opxy::block_frames; ++i) pitch[i] = pitch_for_hz(261.6255653);
         opxy::i32 out[opxy::block_frames];
-        fill_params(params, 0.65, 0.0, 0.5111, 0.0);
+        fill_params(params, VEL_AUTO, 0.0, 0.5111, 0.0);
         wurli::initialize(voice, shared_storage(), 1);
         wurli::start(voice, shared_storage(), 1);
         double early = 0.0, tail = 0.0;
@@ -182,7 +315,7 @@ int main() {
     {
         static wurli::Voice a, b;
         static opxy::i32 sa[690 * opxy::block_frames], sb[690 * opxy::block_frames];
-        fill_params(params, 0.65, 0.5, 0.5111, 0.0);
+        fill_params(params, VEL_AUTO, 0.5, 0.5111, 0.0);
         run(a, params, pitch_for_hz(220.0), 690, sa, nullptr);
         run(b, params, pitch_for_hz(220.0), 690, sb, nullptr);
         bool same = true;
@@ -195,9 +328,9 @@ int main() {
     {
         static wurli::Voice v0, v9;
         static double p0[690], p9[690];
-        fill_params(params, 0.65, 0.0, 0.5111, 0.0);
+        fill_params(params, VEL_AUTO, 0.0, 0.5111, 0.0);
         run(v0, params, pitch_for_hz(261.6255653), 690, nullptr, p0);
-        fill_params(params, 0.65, 0.9, 0.5111, 0.0);
+        fill_params(params, VEL_AUTO, 0.9, 0.5111, 0.0);
         run(v9, params, pitch_for_hz(261.6255653), 690, nullptr, p9);
         double m0 = 0, m9 = 0;
         for (unsigned b = 200; b < 400; ++b) { m0 += p0[b]; m9 += p9[b]; }
@@ -211,16 +344,18 @@ int main() {
         check(v9v > 10.0 * v0v && v9v > 0.0, "tremolo modulation");
     }
 
-    // 6. Peak calibration: note 60, full volume, defaults otherwise.
+    // 6. Peak calibration: note 60, ff strike (knob Auto), defaults otherwise.
+    // The pot is gone: the voicing gain is the only gain left, so this pins
+    // the unity-gain headroom contract.
     {
         static wurli::Voice voice;
         static double peaks[690];
-        fill_params(params, 1.0, 0.5, 0.5111, 0.0);
+        fill_params(params, VEL_AUTO, 0.5, 0.5111, 0.0);
         run(voice, params, pitch_for_hz(261.6255653), 690, nullptr, peaks);
         double pk = 0.0;
         for (unsigned b = 0; b < 690; ++b) pk = pk > peaks[b] ? pk : peaks[b];
         check(pk >= 0.2 * PEAK_DECLARED && pk <= 0.6 * PEAK_DECLARED,
-              "peak calibration (note 60, full volume)");
+              "peak calibration (note 60, ff strike, unity gain)");
         std::printf("     measured peak: %.4f x PEAK_DECLARED\n", pk / PEAK_DECLARED);
     }
 
@@ -240,13 +375,13 @@ int main() {
     // much quieter in RMS over the first 300 ms. Timbre: the shorter ff dwell
     // and deeper pickup-law traversal lift the harmonics, so compare the
     // normalized harmonic richness (power at harmonics 2..8 over the
-    // fundamental's power, 100-300 ms) instead of zero crossings: volume
+    // fundamental's power, 100-300 ms) instead of zero crossings: level
     // cancels out, so the metric measures timbre alone.
     {
         static wurli::Voice vff, vpp;
         static opxy::i32 sff[207 * opxy::block_frames], spp[207 * opxy::block_frames];
         const opxy::u32 p60 = pitch_for_hz(261.6255653);
-        fill_params(params, 0.65, 0.0, 0.5111, 0.0);
+        fill_params(params, VEL_AUTO, 0.0, 0.5111, 0.0);
         run(vff, params, p60, 207, sff, nullptr);
         run(vpp, params, p60, 207, spp, nullptr, 20);
         double rff = 0.0, rpp = 0.0;
@@ -263,8 +398,8 @@ int main() {
 
         const double f0 = rendered_hz(p60, wurli::tabs::NOTE_DATA[60 - 33]);
         double hff = 0.0, hpp = 0.0;
-        const bool okff = harmonic_ratio(sff, f0, &hff);
-        const bool okpp = harmonic_ratio(spp, f0, &hpp);
+        const bool okff = harmonic_ratio(sff, f0, 4410, 13230, &hff);
+        const bool okpp = harmonic_ratio(spp, f0, 4410, 13230, &hpp);
         check(okff && okpp && hff > 16.0 * hpp,
               "velocity timbre (ff harmonic richness > 16x pp-20)");
         if (!okff || !okpp)
@@ -279,18 +414,46 @@ int main() {
                         "(linear; zero harmonic power)\n", hff, hpp);
     }
 
-    // 10. Default strike is ff: no hook call must equal an explicit note(127)
-    // bit for bit (initialize's 127 default plus the endpoint equivalence).
+    // Dry ff pickup of hal0zer0/openwurli c05403b9, before the amp. Compare
+    // H2..8/H1 power at 0.015–0.075 s (attack) and 0.150–0.300 s (ring).
+    {
+        const struct { unsigned midi; double hz, db[2]; } refs[] = {
+            {48, 130.8127827, {6.79, 4.16}}, {60, 261.6255653, {-3.57, -6.49}}
+        };
+        const unsigned begin[] = {662, 6615}, end[] = {3308, 13230};
+        const unsigned blocks = (13230 + opxy::block_frames - 1) / opxy::block_frames;
+        static opxy::i32 sig[blocks * opxy::block_frames];
+        fill_params(params, VEL_AUTO, 0.0, 0.5111, 0.0);
+        for (const auto& ref : refs) {
+            wurli::Voice voice{};
+            const opxy::u32 pitch = pitch_for_hz(ref.hz);
+            run(voice, params, pitch, blocks, sig, nullptr, 127);
+            const double f0 = rendered_hz(pitch, wurli::tabs::NOTE_DATA[ref.midi - 33]);
+            for (unsigned w = 0; w < 2; ++w) {
+                double ratio = 0.0;
+                const bool sounding = harmonic_ratio(sig, f0, begin[w], end[w], &ratio);
+                const double db = 10.0 * std::log10(ratio);  // -inf for silence
+                std::printf("     ff MIDI %u %s: H2..8/H1 %.2f dB (pickup %.2f dB)\n",
+                            ref.midi, w == 0 ? "attack" : "ring", db, ref.db[w]);
+                check(sounding && std::fabs(db - ref.db[w]) <= 1.0,
+                      "dry ff harmonics within 1 dB of upstream pickup");
+            }
+        }
+    }
+
+    // 10. Auto fallback: with the knob at Auto, no hook call must equal an
+    // explicit note(127) bit for bit (initialize's 127 default plus the
+    // endpoint equivalence).
     {
         static wurli::Voice a, b;
         static opxy::i32 sa[689 * opxy::block_frames], sb[689 * opxy::block_frames];
-        fill_params(params, 0.65, 0.5, 0.5111, 0.0);
+        fill_params(params, VEL_AUTO, 0.5, 0.5111, 0.0);
         run(a, params, pitch_for_hz(220.0), 689, sa, nullptr, 128);
         run(b, params, pitch_for_hz(220.0), 689, sb, nullptr, 127);
         bool same = true;
         for (unsigned i = 0; i < 689 * opxy::block_frames; ++i)
             same = same && sa[i] == sb[i];
-        check(same, "default strike is ff (no hook == note 127)");
+        check(same, "Auto fallback: no hook call plays ff (== note 127)");
     }
 
     // 11. Air drag: the drag term is quadratic in the fundamental's envelope,
@@ -302,7 +465,7 @@ int main() {
     {
         static wurli::Voice vff, vpp;
         static opxy::i32 sff[1379 * opxy::block_frames], spp[1379 * opxy::block_frames];
-        fill_params(params, 0.65, 0.0, 0.5111, 0.0);
+        fill_params(params, VEL_AUTO, 0.0, 0.5111, 0.0);
         run(vff, params, pitch_for_hz(1046.5022), 1379, sff, nullptr);
         run(vpp, params, pitch_for_hz(1046.5022), 1379, spp, nullptr, 30);
         const unsigned early_begin = 4410u, early_end = 8820u;    // 0.10-0.20 s
@@ -344,7 +507,7 @@ int main() {
         static wurli::Voice voice;
         static opxy::i32 sig[207 * opxy::block_frames];
         const opxy::u32 p69 = pitch_for_hz(440.0);
-        fill_params(params, 0.65, 0.0, 0.5111, 0.0);
+        fill_params(params, VEL_AUTO, 0.0, 0.5111, 0.0);
         run(voice, params, p69, 207, sig, nullptr);
         const double f0 = rendered_hz(p69, wurli::tabs::NOTE_DATA[69 - 33]);
         const double targets[4] = {
@@ -376,6 +539,271 @@ int main() {
             std::printf("     fundamental %.3f Hz, power %.3e\n", f0, fund);
         else
             std::printf("     no fundamental power at %.3f Hz\n", f0);
+    }
+
+    // 13. The interpolated bass/mid reeds and their neighboring knots must
+    // remain audible, velocity-sensitive and inside the half-scale contract
+    // at the ff strike, both dry and through the speaker. No output snapshots:
+    // the mathematical interpolation and gain-proxy oracles live in Python.
+    {
+        const unsigned notes[8] = {33, 34, 35, 36, 60, 61, 62, 63};
+        for (unsigned speaker = 0; speaker < 2; ++speaker) {
+            for (unsigned ni = 0; ni < 8; ++ni) {
+                static wurli::Voice vff, vpp;
+                static opxy::i32 sff[207 * opxy::block_frames], spp[207 * opxy::block_frames];
+                const double hz = 440.0 * std::pow(2.0, ((double)notes[ni] - 69.0) / 12.0);
+                fill_params(params, VEL_AUTO, 0.0, 0.5111, (double)speaker);
+                run(vff, params, pitch_for_hz(hz), 207, sff, nullptr, 127);
+                run(vpp, params, pitch_for_hz(hz), 207, spp, nullptr, 20);
+                bool bounded = true;
+                double eff = 0.0, epp = 0.0, peak = 0.0;
+                const unsigned n = 207 * opxy::block_frames;
+                for (unsigned i = 0; i < n; ++i) {
+                    bounded = bounded && sff[i] >= -PEAK_DECLARED && sff[i] <= PEAK_DECLARED
+                                      && spp[i] >= -PEAK_DECLARED && spp[i] <= PEAK_DECLARED;
+                    eff += (double)sff[i] * sff[i];
+                    epp += (double)spp[i] * spp[i];
+                    const double a = std::fabs((double)sff[i]);
+                    if (a > peak) peak = a;
+                }
+                std::printf("     MIDI %u %s: ff peak %.4f x PEAK_DECLARED",
+                            notes[ni], speaker ? "speaker" : "dry", peak / PEAK_DECLARED);
+                if (eff > 0.0 && epp > 0.0)
+                    std::printf(", ff/pp-20 %.2f dB\n", 10.0 * std::log10(eff / epp));
+                else
+                    std::printf(", silent strike\n");
+                check(bounded, "interpolated reed and knot outputs obey the half-scale ceiling");
+                check(eff > epp && epp > 0.0,
+                      "interpolated reed and knot outputs retain strike dynamics");
+            }
+        }
+    }
+
+    // 14. A glide within each block versus the same pitch words held one
+    // whole block at a time. Both paths give every entry of the bend buffer
+    // the same total duration, so every mode must end at the same phase.
+    {
+        const unsigned n = opxy::block_frames, hold = n / 4;
+        const opxy::u32 lo = pitch_for_hz(220.0), hi = pitch_for_hz(440.0);
+        opxy::u32 bend[n], flat[n];
+        for (unsigned i = 0; i < n; ++i)
+            bend[i] = i < hold ? lo : lo + (hi - lo) * (i - hold + 1) / (n - hold);
+        fill_params(params, VEL_AUTO, 0.0, 0.0, 0.0);
+        wurli::Voice gliding{};
+        run(gliding, params, lo, 1, nullptr, nullptr);
+        wurli::Voice held = gliding;
+        opxy::i32 a[n], b[n];
+        bool prefix_matches = true, bend_audible = false;
+        for (unsigned block = 0; block < n; ++block) {
+            for (unsigned i = 0; i < n; ++i) flat[i] = bend[block];
+            wurli::render(gliding, shared_storage(), 1, a, params, bend);
+            wurli::render(held, shared_storage(), 1, b, params, flat);
+            if (block == 0) {
+                for (unsigned i = 0; i < hold; ++i) prefix_matches &= a[i] == b[i];
+                for (unsigned i = hold; i < n; ++i) bend_audible |= a[i] != b[i];
+            }
+        }
+        check(prefix_matches && bend_audible, "bend changes audio inside its first block");
+        bool same_phase = true;
+        for (unsigned k = 0; k < 5; ++k)
+            same_phase &= gliding.mode_phase[k] == held.mode_phase[k];
+        check(same_phase && gliding.midi == 57 && held.midi == 57,
+              "all five modes follow the pitch words without replacing the struck A3 reed");
+    }
+
+    // 15. Isolate post-pickup calibration: strike RMS also depends on the
+    // hammer and reed. At raw 64 the weights of knots 7 and 8 are 119:8.
+    {
+        const opxy::i32* gain = wurli::tabs::NOTE_DATA[48 - 33].out_scale_v;
+        const opxy::u32 p48 = pitch_for_hz(130.81278265);
+        wurli::Voice voice{};
+        fill_params(params, VEL_AUTO, 0.0, 0.0, 0.0);
+        run(voice, params, p48, 1, nullptr, nullptr, 7);
+        check(voice.out_gain_q31 == gain[0], "strike below 1/16 uses the first calibrated gain");
+        run(voice, params, p48, 1, nullptr, nullptr, 64);
+        check(voice.out_gain_q31 == (119LL * gain[7] + 8LL * gain[8] + 63) / 127,
+              "middle strike interpolates on the generator's velocity grid");
+        run(voice, params, p48, 1, nullptr, nullptr, 127);
+        check(voice.out_gain_q31 == gain[15], "full strike uses the last calibrated gain exactly");
+    }
+
+    // 16. The smallest nonzero pitch has a period of 2^32 samples. Also
+    // exercise a pending note whose first pitched sample is inside the block.
+    {
+        const unsigned n = opxy::block_frames;
+        opxy::u32 pitch[n];
+        opxy::i32 out[n];
+        fill_params(params, VEL_AUTO, 0.0, 0.0, 0.0);
+        const unsigned leads[] = {0u, 11u};
+        for (unsigned lead : leads) {
+            wurli::Voice voice{};
+            wurli::initialize(voice, shared_storage(), 1);
+            wurli::start(voice, shared_storage(), 1);
+            for (unsigned i = 0; i < n; ++i) {
+                pitch[i] = i < lead ? 0u : 1u;
+                out[i] = -1;
+            }
+            wurli::render(voice, shared_storage(), 1, out, params, pitch);
+            bool quiet_prefix = true;
+            for (unsigned i = 0; i < lead; ++i) quiet_prefix &= out[i] == 0;
+            check(quiet_prefix && voice.midi == 33 && voice.onset_len_v == 0x80000000u
+                  && voice.onset_phase == n - lead,
+                  "tiny-pitch onset starts at the first pitched sample and advances one phase bit");
+        }
+    }
+
+    // 17. The knob at Auto plays the incoming strike; a fixed choice
+    // overrides it, with or without a hook call. Note 60, dry.
+    {
+        static wurli::Voice voice;
+        static opxy::i32 sa[16 * opxy::block_frames], sb[16 * opxy::block_frames];
+        const opxy::u32 p60 = pitch_for_hz(261.6255653);
+        fill_params(params, VEL_AUTO, 0.0, 0.0, 0.0);
+        run(voice, params, p60, 16, sa, nullptr, 20);
+        params[0] = velocity_word(20);
+        run(voice, params, p60, 16, sb, nullptr, 127);
+        check(same_samples(sa, sb, 16), "fixed velocity 20 overrides a hard incoming strike");
+        run(voice, params, p60, 16, sb, nullptr, 128);
+        check(same_samples(sa, sb, 16), "fixed velocity 20 plays the same without a hook call");
+        fill_params(params, VEL_AUTO, 0.0, 0.0, 0.0);
+        run(voice, params, p60, 16, sa, nullptr, 127);
+        params[0] = velocity_word(127);
+        run(voice, params, p60, 16, sb, nullptr, 20);
+        check(same_samples(sa, sb, 16), "fixed velocity 127 overrides a soft incoming strike");
+    }
+
+    // 18. Every fixed choice 1..127 is reachable and renders exactly the
+    // strike its number names: fixed k under a conflicting hook must equal
+    // Auto on an incoming k, and adjacent choices strike differently. The
+    // reference strikes also serve the bin checks in 19.
+    {
+        static wurli::Voice voice;
+        static opxy::i32 probe[16 * opxy::block_frames];
+        const opxy::u32 p60 = pitch_for_hz(261.6255653);
+        fill_params(params, VEL_AUTO, 0.0, 0.0, 0.0);
+        for (unsigned k = 1; k <= 127; ++k)
+            run(voice, params, p60, 16, ref_strike[k], nullptr, k);
+        bool reachable = true, distinct = true;
+        for (unsigned k = 1; k <= 127; ++k) {
+            params[0] = velocity_word(k);
+            run(voice, params, p60, 16, probe, nullptr, 127);
+            reachable = reachable && same_samples(probe, ref_strike[k], 16);
+            if (k > 1) distinct = distinct && !same_samples(ref_strike[k], ref_strike[k - 1], 16);
+        }
+        check(reachable, "every fixed velocity 1..127 renders exactly its named strike");
+        check(distinct, "adjacent fixed velocities strike differently");
+    }
+
+    // 19. Knob words quantize on the native 128-choice bins: the knob reads
+    // word >> 24, so choice c owns every word in [c << 24, (c + 1) << 24).
+    // The extremes are raw words 0 (Auto's bottom edge) and full scale
+    // (127's top edge); a negative word clamps down to Auto.
+    {
+        static wurli::Voice voice;
+        static opxy::i32 probe[16 * opxy::block_frames];
+        static opxy::i32 auto_ref[16 * opxy::block_frames];
+        const opxy::u32 p60 = pitch_for_hz(261.6255653);
+        fill_params(params, VEL_AUTO, 0.0, 0.0, 0.0);
+        run(voice, params, p60, 16, auto_ref, nullptr, 20);
+        bool binned = true;
+        for (unsigned k = 0; k < 128 && binned; ++k) {
+            const opxy::i32* reference = k == 0 ? auto_ref : ref_strike[k];
+            const unsigned hook = k == 0 ? 20u : 127u;
+            for (unsigned edge = 0; edge < 2 && binned; ++edge) {
+                params[0] = velocity_bin_edge(k, edge != 0);
+                run(voice, params, p60, 16, probe, nullptr, hook);
+                binned = same_samples(probe, reference, 16);
+            }
+        }
+        params[0] = (opxy::i32)0x80000000;
+        run(voice, params, p60, 16, probe, nullptr, 20);
+        binned = binned && same_samples(probe, auto_ref, 16);
+        check(binned, "knob words quantize on the 128-choice bins (0, full scale, negative)");
+    }
+
+    // 20. The knob latches once per strike: moving it under a held note —
+    // to another fixed choice, to Auto, to a raw edge word — changes
+    // nothing until the next strike.
+    {
+        static wurli::Voice moved, held;
+        static opxy::i32 smoved[64 * opxy::block_frames], sheld[64 * opxy::block_frames];
+        const opxy::u32 p60 = pitch_for_hz(261.6255653);
+        fill_params(params, 90, 0.0, 0.0, 0.0);
+        wurli::initialize(moved, shared_storage(), 1);
+        wurli::note(moved, shared_storage(), 40);
+        wurli::start(moved, shared_storage(), 1);
+        wurli::initialize(held, shared_storage(), 1);
+        wurli::note(held, shared_storage(), 40);
+        wurli::start(held, shared_storage(), 1);
+        render_into(moved, params, p60, 0, 16, smoved);
+        render_into(held, params, p60, 0, 64, sheld);
+        params[0] = velocity_word(30);
+        render_into(moved, params, p60, 16, 16, smoved);
+        params[0] = velocity_word(VEL_AUTO);
+        render_into(moved, params, p60, 32, 16, smoved);
+        params[0] = 0;
+        render_into(moved, params, p60, 48, 8, smoved);
+        params[0] = 0x7fffffff;
+        render_into(moved, params, p60, 56, 8, smoved);
+        bool held_steady = true;
+        for (unsigned i = 16 * opxy::block_frames; i < 64 * opxy::block_frames; ++i)
+            held_steady = held_steady && smoved[i] == sheld[i];
+        check(held_steady, "a held note ignores every knob move until its next strike");
+    }
+
+    // 21. The next strike adopts the knob: a different fixed choice, then a
+    // switch back to Auto, which follows the incoming velocity again.
+    {
+        static wurli::Voice chain, fresh;
+        static opxy::i32 schain[96 * opxy::block_frames], sfresh[32 * opxy::block_frames];
+        const opxy::u32 p60 = pitch_for_hz(261.6255653);
+        fill_params(params, 100, 0.0, 0.0, 0.0);
+        wurli::initialize(chain, shared_storage(), 1);
+        wurli::note(chain, shared_storage(), 5);
+        wurli::start(chain, shared_storage(), 1);
+        render_into(chain, params, p60, 0, 32, schain);   // strike at fixed 100
+        params[0] = velocity_word(30);
+        wurli::note(chain, shared_storage(), 5);          // the adapter's ordering: hook, then start
+        wurli::start(chain, shared_storage(), 1);
+        render_into(chain, params, p60, 32, 32, schain);  // the new strike adopts 30
+        fill_params(params, 30, 0.0, 0.0, 0.0);
+        run(fresh, params, p60, 32, sfresh, nullptr, 5);
+        bool adopted = same_samples(schain + 32 * opxy::block_frames, sfresh, 32);
+        bool changed = !same_samples(schain, schain + 32 * opxy::block_frames, 32);
+        check(changed, "a knob move between strikes really re-strikes");
+        check(adopted, "the next strike adopts the new fixed choice");
+        params[0] = velocity_word(VEL_AUTO);
+        wurli::note(chain, shared_storage(), 20);
+        wurli::start(chain, shared_storage(), 1);
+        render_into(chain, params, p60, 64, 32, schain);  // back to Auto: follows the hook again
+        fill_params(params, VEL_AUTO, 0.0, 0.0, 0.0);
+        run(fresh, params, p60, 32, sfresh, nullptr, 20);
+        check(adopted && same_samples(schain + 64 * opxy::block_frames, sfresh, 32),
+              "switching back to Auto follows the incoming velocity again");
+    }
+
+    // 22. Large per-sample retune of a sounding bass reed, after its attack.
+    held_c2_pitch_step();
+
+    // 23. Dry is a mix setting, not a bypass that freezes the speaker poles.
+    {
+        const unsigned n = opxy::block_frames, held = 21, after = 4;
+        const opxy::u32 c2 = pitch_for_hz(65.406391325);
+        opxy::i32 switched[(held + after) * n], wet[(held + after) * n];
+        wurli::Voice a{}, b{};
+        fill_params(params, VEL_AUTO, 0.4, 0.5111, 1.0);
+        run(a, params, c2, held + after, wet, nullptr);
+        for (unsigned warm : {0u, 3u}) {
+            run(b, params, c2, warm, switched, nullptr);
+            params[3] = 0;
+            render_into(b, params, c2, warm, held - warm, switched);
+            params[3] = 0x7fffffff;
+            render_into(b, params, c2, held, after, switched);
+            check(!same_samples(switched, wet, held)
+                  && same_samples(switched + held * n, wet + held * n, after),
+                  warm ? "wet-dry-wet resumes without stale speaker history"
+                       : "dry-to-wet matches continuously wet from the first wet sample");
+        }
     }
 
     return failures == 0 ? 0 : 1;

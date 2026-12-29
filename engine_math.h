@@ -1,7 +1,7 @@
 #pragma once
 // wurli math helpers: freestanding C++11, no <cmath>, no allocation, no statics.
-// The render path uses only log2_pos (once per block, for pitch-to-MIDI);
-// the rest serves the sound tests and note-on coefficient work.
+// Note-on uses log2 and exponentials to stage the reed and its strike.
+// None of these floating-point helpers run in the per-sample oscillator loop.
 // Coefficients are Chebyshev fits, verified in float32 arithmetic:
 //   2^x on [0,1):  max relative error 1.2e-7
 //   log2(1+m):     max absolute error 8.1e-7 (deg 7)
@@ -25,7 +25,7 @@ inline float exp2_frac(float x) {
     return ((((((c6 * x + c5) * x + c4) * x + c3) * x + c2) * x + c1) * x + c0);
 }
 
-// Round x to nearest integer (half away from zero), C++11, no <cmath>.
+// floor(x + 0.5) for inputs whose rounded result fits int, without <cmath>.
 inline int round_nearest(float x) {
     const float t = x + 0.5f;
     const int ti = (int)t;

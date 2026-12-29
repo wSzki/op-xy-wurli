@@ -1,20 +1,134 @@
 <g id="wurli_panel">
-  <path id="wurli_node_0" d="M-32 -32 L-28 -32 L-24 -32 L-20 -32 L-16 -32 L-12 -32 L-8 -32 L-4 -32 L0 -32 L4 -32 L8 -32 L12 -32 L16 -32 L20 -32 L24 -32 L28 -32 L32 -32 L32 -28 L32 -24 L32 -20 L32 -16 L32 -12 L32 -8 L32 -4 L32 0 L32 4 L32 8 L32 12 L32 16 L32 20 L32 24 L32 28 L32 32 L28 32 L24 32 L20 32 L16 32 L12 32 L8 32 L4 32 L0 32 L-4 32 L-8 32 L-12 32 L-16 32 L-20 32 L-24 32 L-28 32 L-32 32 L-32 28 L-32 24 L-32 20 L-32 16 L-32 12 L-32 8 L-32 4 L-32 0 L-32 -4 L-32 -8 L-32 -12 L-32 -16 L-32 -20 L-32 -24 L-32 -28 Z" fill="none" stroke="#ffffff" stroke-width="1"/>
-  <path id="wurli_node_1" d="M-32 -32 L-28 -32 L-24 -32 L-20 -32 L-16 -32 L-12 -32 L-8 -32 L-4 -32 L0 -32 L4 -32 L8 -32 L12 -32 L16 -32 L20 -32 L24 -32 L28 -32 L32 -32 L32 -28 L32 -24 L32 -20 L32 -16 L32 -12 L32 -8 L32 -4 L32 0 L32 4 L32 8 L32 12 L32 16 L32 20 L32 24 L32 28 L32 32 L28 32 L24 32 L20 32 L16 32 L12 32 L8 32 L4 32 L0 32 L-4 32 L-8 32 L-12 32 L-16 32 L-20 32 L-24 32 L-28 32 L-32 32 L-32 28 L-32 24 L-32 20 L-32 16 L-32 12 L-32 8 L-32 4 L-32 0 L-32 -4 L-32 -8 L-32 -12 L-32 -16 L-32 -20 L-32 -24 L-32 -28 Z" fill="none" stroke="#ffffff" stroke-width="1"/>
-  <circle id="wurli_palette_0" cx="640" cy="0" r="1" fill="#000000" stroke="#000000" stroke-width="1"/>
-  <circle id="wurli_palette_1" cx="640" cy="0" r="1" fill="#111111" stroke="#111111" stroke-width="1"/>
-  <circle id="wurli_palette_2" cx="640" cy="0" r="1" fill="#222222" stroke="#222222" stroke-width="1"/>
-  <circle id="wurli_palette_3" cx="640" cy="0" r="1" fill="#333333" stroke="#333333" stroke-width="1"/>
-  <circle id="wurli_palette_4" cx="640" cy="0" r="1" fill="#444444" stroke="#444444" stroke-width="1"/>
-  <circle id="wurli_palette_5" cx="640" cy="0" r="1" fill="#555555" stroke="#555555" stroke-width="1"/>
-  <circle id="wurli_palette_6" cx="640" cy="0" r="1" fill="#666666" stroke="#666666" stroke-width="1"/>
-  <circle id="wurli_palette_7" cx="640" cy="0" r="1" fill="#777777" stroke="#777777" stroke-width="1"/>
-  <circle id="wurli_palette_8" cx="640" cy="0" r="1" fill="#888888" stroke="#888888" stroke-width="1"/>
-  <circle id="wurli_palette_9" cx="640" cy="0" r="1" fill="#999999" stroke="#999999" stroke-width="1"/>
-  <circle id="wurli_palette_10" cx="640" cy="0" r="1" fill="#aaaaaa" stroke="#aaaaaa" stroke-width="1"/>
-  <circle id="wurli_palette_11" cx="640" cy="0" r="1" fill="#bbbbbb" stroke="#bbbbbb" stroke-width="1"/>
-  <circle id="wurli_palette_12" cx="640" cy="0" r="1" fill="#cccccc" stroke="#cccccc" stroke-width="1"/>
-  <circle id="wurli_palette_13" cx="640" cy="0" r="1" fill="#dddddd" stroke="#dddddd" stroke-width="1"/>
-  <circle id="wurli_palette_14" cx="640" cy="0" r="1" fill="#eeeeee" stroke="#eeeeee" stroke-width="1"/>
-  <circle id="wurli_palette_15" cx="640" cy="0" r="1" fill="#ffffff" stroke="#ffffff" stroke-width="1"/>
+  <!-- Tapered chrome legs with rubber ferrules -->
+  <path id="wurli_node_0" fill="#555555" stroke="none" d="M-3 0 L3 0 L1.6 59 L-1.6 59 Z"/>
+  <path id="wurli_node_1" fill="#aaaaaa" stroke="none" d="M-1.8 2 L-0.4 2 L-0.3 58 L-1 58 Z"/>
+  <path id="wurli_node_2" fill="#333333" stroke="#777777" stroke-width="0.8" d="M-2 57 L2 57 L2 62 L-2 62 Z"/>
+  <path id="wurli_node_3" fill="#555555" stroke="none" d="M-3 0 L3 0 L1.6 59 L-1.6 59 Z"/>
+  <path id="wurli_node_4" fill="#aaaaaa" stroke="none" d="M-1.8 2 L-0.4 2 L-0.3 58 L-1 58 Z"/>
+  <path id="wurli_node_5" fill="#333333" stroke="#777777" stroke-width="0.8" d="M-2 57 L2 57 L2 62 L-2 62 Z"/>
+  <path id="wurli_node_6" fill="#888888" stroke="none" d="M-3 0 L3 0 L1.6 59 L-1.6 59 Z"/>
+  <path id="wurli_node_7" fill="#eeeeee" stroke="none" d="M-1.8 2 L-0.4 2 L-0.3 58 L-1 58 Z"/>
+  <path id="wurli_node_8" fill="#333333" stroke="#999999" stroke-width="0.8" d="M-2 57 L2 57 L2 62 L-2 62 Z"/>
+  <path id="wurli_node_9" fill="#888888" stroke="none" d="M-3 0 L3 0 L1.6 59 L-1.6 59 Z"/>
+  <path id="wurli_node_10" fill="#eeeeee" stroke="none" d="M-1.8 2 L-0.4 2 L-0.3 58 L-1 58 Z"/>
+  <path id="wurli_node_11" fill="#333333" stroke="#999999" stroke-width="0.8" d="M-2 57 L2 57 L2 62 L-2 62 Z"/>
+  <!-- Apron, bright metal seam, molded left end and key recess -->
+  <path id="wurli_node_12" fill="#252525" stroke="#777777" stroke-width="1.2" d="M-143 0 L143 0 L143 10 Q143 16 136 16 L-136 16 Q-143 16 -143 10 Z"/>
+  <path id="wurli_node_13" fill="#101010" stroke="none" d="M-142 6 L142 6 L142 10 L-142 10 Z"/>
+  <path id="wurli_node_14" fill="#bcbcbc" stroke="none" d="M-143 4 L143 4 L143 6 L-143 6 Z"/>
+  <path id="wurli_node_15" fill="#303030" stroke="#929292" stroke-width="1.4" d="M-44 10 L-44 -16 Q-44 -30 -30 -30 L-14 -30 Q-8 -30 -6 -26 L6 -2 L40 -2 Q44 -2 44 4 L44 11 Q44 16 38 16 L-36 16 Q-44 16 -44 10 Z"/>
+  <path id="wurli_node_16" fill="#aaaaaa" stroke="none" d="M-44 4 L44 4 L44 6 L-44 6 Z"/>
+  <path id="wurli_node_17" fill="#444444" stroke="#999999" stroke-width="1.2" d="M-143 0 L143 0 L143 40 Q143 44 139 44 L-139 44 Q-143 44 -143 40 Z"/>
+  <path id="wurli_node_18" fill="#0c0c0c" stroke="none" d="M-130 4 H130 V43 H-130 Z"/>
+  <path id="wurli_node_20" fill="#606060" stroke="none" d="M-141 6 H-131 V42 H-138 L-141 39 Z M131 6 H141 V39 L138 42 H131 Z"/>
+  <path id="wurli_node_119" fill="#888888" stroke="none" d="M-128 39 H128 V43 H-128 Z"/>
+  <!-- Satin hood and rolled leading edge -->
+  <path id="wurli_node_21" fill="#464646" stroke="#929292" stroke-width="1.3" d="M-143 -14 V-30 Q-143 -44 -128 -44 H128 Q143 -44 143 -30 V-14 Z"/>
+  <path id="wurli_node_22" fill="#676767" stroke="none" d="M-142 -29 Q-142 -43 -128 -43 H128 Q142 -43 142 -29 Q140 -40 127 -40 H-127 Q-140 -40 -142 -29 Z"/>
+  <path id="wurli_node_23" fill="#565656" stroke="none" d="M-143 -1 H143 V8 H-143 Z"/>
+  <path id="wurli_node_24" fill="#383838" stroke="none" d="M-143 1 Q-141 4 -135 4 H135 Q141 4 143 1 V8 H-143 Z"/>
+  <!-- Sloping face, inset aluminum panel and polished edges -->
+  <path id="wurli_node_19" fill="#191919" stroke="#585858" stroke-width="1" d="M-143 -12 H143 V8 Q143 12 139 12 H-139 Q-143 12 -143 8 Z"/>
+  <path id="wurli_node_120" fill="#c6c6c6" stroke="#111111" stroke-width="1.4" d="M-72 -11 H72 Q75 -11 75 -8 V8 Q75 11 72 11 H-72 Q-75 11 -75 8 V-8 Q-75 -11 -72 -11 Z"/>
+  <path id="wurli_node_118" fill="#f4f4f4" stroke="none" d="M-72 -10 H72 L73 -8 H-73 Z M-73 8 H73 L72 10 H-72 Z"/>
+  <path id="wurli_node_25" fill="#888888" stroke="none" d="M-73 5 H73 V7 H-73 Z"/>
+  <!-- Front-facing speaker cloth -->
+  <path id="wurli_node_26" fill="#595959" stroke="#2a2a2a" stroke-width="1" d="M-26 -10 H26 Q30 -10 30 -6 V6 Q30 10 26 10 H-26 Q-30 10 -30 6 V-6 Q-30 -10 -26 -10 Z"/>
+  <path id="wurli_node_27" fill="#202020" stroke="none" d="M-24 -9 H24 V-7.5 H-24 Z"/>
+  <path id="wurli_node_28" fill="#202020" stroke="none" d="M-27 -6.5 H27 V-5 H-27 Z"/>
+  <path id="wurli_node_29" fill="#202020" stroke="none" d="M-28 -4 H28 V-2 H-28 Z"/>
+  <path id="wurli_node_30" fill="#202020" stroke="none" d="M-28 -1 H28 V1 H-28 Z"/>
+  <path id="wurli_node_31" fill="#202020" stroke="none" d="M-28 2 H28 V4 H-28 Z"/>
+  <path id="wurli_node_32" fill="#202020" stroke="none" d="M-27 5 H27 V6.5 H-27 Z"/>
+  <path id="wurli_node_33" fill="#202020" stroke="none" d="M-24 7.5 H24 V9 H-24 Z"/>
+  <path id="wurli_node_34" fill="#595959" stroke="#2a2a2a" stroke-width="1" d="M-26 -10 H26 Q30 -10 30 -6 V6 Q30 10 26 10 H-26 Q-30 10 -30 6 V-6 Q-30 -10 -26 -10 Z"/>
+  <path id="wurli_node_35" fill="#202020" stroke="none" d="M-24 -9 H24 V-7.5 H-24 Z"/>
+  <path id="wurli_node_36" fill="#202020" stroke="none" d="M-27 -6.5 H27 V-5 H-27 Z"/>
+  <path id="wurli_node_37" fill="#202020" stroke="none" d="M-28 -4 H28 V-2 H-28 Z"/>
+  <path id="wurli_node_38" fill="#202020" stroke="none" d="M-28 -1 H28 V1 H-28 Z"/>
+  <path id="wurli_node_39" fill="#202020" stroke="none" d="M-28 2 H28 V4 H-28 Z"/>
+  <path id="wurli_node_40" fill="#202020" stroke="none" d="M-27 5 H27 V6.5 H-27 Z"/>
+  <path id="wurli_node_41" fill="#202020" stroke="none" d="M-24 7.5 H24 V9 H-24 Z"/>
+  <!-- Knob collars -->
+  <circle id="wurli_node_46" cx="0" cy="0" r="7.5" fill="#101010" stroke="#eeeeee" stroke-width="1"/>
+  <circle id="wurli_node_47" cx="0" cy="0" r="7.5" fill="#101010" stroke="#eeeeee" stroke-width="1"/>
+  <circle id="wurli_node_48" cx="0" cy="0" r="7.5" fill="#101010" stroke="#eeeeee" stroke-width="1"/>
+  <circle id="wurli_node_49" cx="0" cy="0" r="7.5" fill="#101010" stroke="#eeeeee" stroke-width="1"/>
+  <!-- Naturals first, then accidentals. IDs follow MIDI pitch. -->
+  <path id="wurli_node_50" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_52" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_53" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_55" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_57" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_58" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_60" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_62" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_64" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_65" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_67" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_69" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_70" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_72" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_74" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_76" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_77" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_79" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_81" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_82" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_84" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_86" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_88" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_89" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_91" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_93" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_94" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_96" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_98" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_100" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_101" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_103" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_105" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_106" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_108" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_110" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_112" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_113" fill="#eeeeee" stroke="#333333" stroke-width="0.8" d="M0 0 H6 V34 H0 Z"/>
+  <path id="wurli_node_51" fill="#111111" stroke="#111111" stroke-width="0.6" d="M-1.6 0 H1.6 V23 H-1.6 Z"/>
+  <path id="wurli_node_54" fill="#111111" stroke="#111111" stroke-width="0.6" d="M-1.6 0 H1.6 V23 H-1.6 Z"/>
+  <path id="wurli_node_56" fill="#111111" stroke="#111111" stroke-width="0.6" d="M-1.6 0 H1.6 V23 H-1.6 Z"/>
+  <path id="wurli_node_59" fill="#111111" stroke="#111111" stroke-width="0.6" d="M-1.6 0 H1.6 V23 H-1.6 Z"/>
+  <path id="wurli_node_61" fill="#111111" stroke="#111111" stroke-width="0.6" d="M-1.6 0 H1.6 V23 H-1.6 Z"/>
+  <path id="wurli_node_63" fill="#111111" stroke="#111111" stroke-width="0.6" d="M-1.6 0 H1.6 V23 H-1.6 Z"/>
+  <path id="wurli_node_66" fill="#111111" stroke="#111111" stroke-width="0.6" d="M-1.6 0 H1.6 V23 H-1.6 Z"/>
+  <path id="wurli_node_68" fill="#111111" stroke="#111111" stroke-width="0.6" d="M-1.6 0 H1.6 V23 H-1.6 Z"/>
+  <path id="wurli_node_71" fill="#111111" stroke="#111111" stroke-width="0.6" d="M-1.6 0 H1.6 V23 H-1.6 Z"/>
+  <path id="wurli_node_73" fill="#111111" stroke="#111111" stroke-width="0.6" d="M-1.6 0 H1.6 V23 H-1.6 Z"/>
+  <path id="wurli_node_75" fill="#111111" stroke="#111111" stroke-width="0.6" d="M-1.6 0 H1.6 V23 H-1.6 Z"/>
+  <path id="wurli_node_78" fill="#111111" stroke="#111111" stroke-width="0.6" d="M-1.6 0 H1.6 V23 H-1.6 Z"/>
+  <path id="wurli_node_80" fill="#111111" stroke="#111111" stroke-width="0.6" d="M-1.6 0 H1.6 V23 H-1.6 Z"/>
+  <path id="wurli_node_83" fill="#111111" stroke="#111111" stroke-width="0.6" d="M-1.6 0 H1.6 V23 H-1.6 Z"/>
+  <path id="wurli_node_85" fill="#111111" stroke="#111111" stroke-width="0.6" d="M-1.6 0 H1.6 V23 H-1.6 Z"/>
+  <path id="wurli_node_87" fill="#111111" stroke="#111111" stroke-width="0.6" d="M-1.6 0 H1.6 V23 H-1.6 Z"/>
+  <path id="wurli_node_90" fill="#111111" stroke="#111111" stroke-width="0.6" d="M-1.6 0 H1.6 V23 H-1.6 Z"/>
+  <path id="wurli_node_92" fill="#111111" stroke="#111111" stroke-width="0.6" d="M-1.6 0 H1.6 V23 H-1.6 Z"/>
+  <path id="wurli_node_95" fill="#111111" stroke="#111111" stroke-width="0.6" d="M-1.6 0 H1.6 V23 H-1.6 Z"/>
+  <path id="wurli_node_97" fill="#111111" stroke="#111111" stroke-width="0.6" d="M-1.6 0 H1.6 V23 H-1.6 Z"/>
+  <path id="wurli_node_99" fill="#111111" stroke="#111111" stroke-width="0.6" d="M-1.6 0 H1.6 V23 H-1.6 Z"/>
+  <path id="wurli_node_102" fill="#111111" stroke="#111111" stroke-width="0.6" d="M-1.6 0 H1.6 V23 H-1.6 Z"/>
+  <path id="wurli_node_104" fill="#111111" stroke="#111111" stroke-width="0.6" d="M-1.6 0 H1.6 V23 H-1.6 Z"/>
+  <path id="wurli_node_107" fill="#111111" stroke="#111111" stroke-width="0.6" d="M-1.6 0 H1.6 V23 H-1.6 Z"/>
+  <path id="wurli_node_109" fill="#111111" stroke="#111111" stroke-width="0.6" d="M-1.6 0 H1.6 V23 H-1.6 Z"/>
+  <path id="wurli_node_111" fill="#111111" stroke="#111111" stroke-width="0.6" d="M-1.6 0 H1.6 V23 H-1.6 Z"/>
+  <circle id="wurli_node_114" cx="0" cy="0" r="6" fill="#444444" stroke="#aaaaaa" stroke-width="1"/>
+  <circle id="wurli_node_115" cx="0" cy="0" r="6" fill="#444444" stroke="#aaaaaa" stroke-width="1"/>
+  <circle id="wurli_node_116" cx="0" cy="0" r="6" fill="#444444" stroke="#aaaaaa" stroke-width="1"/>
+  <circle id="wurli_node_117" cx="0" cy="0" r="6" fill="#444444" stroke="#aaaaaa" stroke-width="1"/>
+  <path id="wurli_node_42" fill="#ffffff" stroke="none" d="M-1 -6 L1 -6 L1 0 L-1 0 Z"/>
+  <path id="wurli_node_43" fill="#ffffff" stroke="none" d="M-1 -6 L1 -6 L1 0 L-1 0 Z"/>
+  <path id="wurli_node_44" fill="#ffffff" stroke="none" d="M-1 -6 L1 -6 L1 0 L-1 0 Z"/>
+  <path id="wurli_node_45" fill="#ffffff" stroke="none" d="M-1 -6 L1 -6 L1 0 L-1 0 Z"/>
+  <circle id="wurli_palette_0" cx="640" cy="0" r="1" fill="#eeeeee" stroke="#444444" stroke-width="0.8"/>
+  <circle id="wurli_palette_1" cx="640" cy="0" r="1" fill="#777777" stroke="#111111" stroke-width="0.8"/>
+  <circle id="wurli_palette_2" cx="640" cy="0" r="1" fill="#111111" stroke="#111111" stroke-width="0.6"/>
+  <circle id="wurli_palette_3" cx="640" cy="0" r="1" fill="#bbbbbb" stroke="#111111" stroke-width="0.6"/>
 </g>
