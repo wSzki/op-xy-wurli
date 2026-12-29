@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "sdk": "1.47",
+  "sdk": "^2.1",
   "kind": "synth",
   "presets": "presets",
   "description": "Wurli"

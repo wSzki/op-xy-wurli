@@ -40,7 +40,8 @@ struct Screen {
         input.elapsed = elapsed;
         for (unsigned i = 0; i < 4; ++i) input.parameters[i] = input.slots[input.shown[i]];
         opxy::testing::setSynthShiftRow(input.track, shift);
-        wurli::display(state, input, frame);
+        const opxy::SynthScreenInput view{input, false, {}, {}, {}};
+        wurli::display(state, view, frame);
         assert(opxy::draw::valid(frame));
     }
 

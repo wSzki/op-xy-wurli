@@ -1,5 +1,11 @@
 # Wurli worklog
 
+## 2026-12-30
+
+Use the same SDK revision in CI and local builds. The typed display reads
+held pitches from native synth screens. Hosts without pitch data leave the
+keys at rest. Keep the 16 control positions, defaults and presets unchanged.
+
 ## 2026-12-29
 
 Keep the original four control positions. Start Bark, Bell, Noise and Age

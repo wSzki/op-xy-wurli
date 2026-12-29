@@ -1,6 +1,7 @@
 #pragma once
-#include <opxy/draw.hpp>
-#include <opxy/page_header.hpp>
+#include <opxy/ui/Drawing.hpp>
+#include <opxy/ui/MachineScreen.hpp>
+#include <opxy/ui/PageHeader.hpp>
 
 namespace wurli {
 // Matches resources.display in definition.json: paths, points, nodes, texts, palette.

@@ -46,12 +46,26 @@ Use the track envelope for release and track volume for loudness.
 - **Earlier 16-control patches:** Set Decay to `100 − old Decay` and Vel Sens to `100 − old Curve`. In workbench JSON, rename `curve` to `sensitivity`.
 - **Projects with Volume on encoder 1:** Turn it fully left to restore Auto.
 
-## Emulator and SDK
+## Build
+
+Use the trio fork of Open-XY for SDK 2.1 velocity and keyboard support.
+With the [build tools](https://github.com/wSzki/open-xy/blob/d519cf44b4c3c67a5bf5ed19e3bca1bd1ff202f7/docs/toolchain.md) installed, run:
+
+```sh
+git clone https://github.com/wSzki/open-xy.git ../open-xy
+git -C ../open-xy checkout d519cf44b4c3c67a5bf5ed19e3bca1bd1ff202f7
+python -B -m unittest discover -s tests -p 'test_*.py' -v
+python ../open-xy/sdk.py test --machine . --cxx clang++ --host-cxx g++
+python ../open-xy/sdk.py toolchain fetch
+python ../open-xy/sdk.py compile --machine . --out ../build/module
+```
+
+## Emulator
 
 In emu-xy, launch with `--usb-midi` and send notes to `OP-XY (emu)`.
 Direct MIDI input discards velocity.
 
-Without the SDK velocity hook, Auto uses 127. Animated keys require held-note data from the native SDK.
+Auto uses 127 without the velocity hook. Keys stay at rest in the browser.
 The workbench preview omits the native +6 dB boost.
 
 This build is for emulation. Hardware performance remains unverified.

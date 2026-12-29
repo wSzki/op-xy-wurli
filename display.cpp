@@ -1,5 +1,5 @@
 #include "display.h"
-#include <opxy/synth_shift.hpp>
+#include <opxy/synth/Synth.hpp>
 #include <opxy/text/TextBuilder.hpp>
 
 namespace wurli {
@@ -21,7 +21,8 @@ struct HeaderView {
     }
 };
 
-void draw_header(PageHeader& state, const Input& input, Frame& frame, const i32* values, bool shifted) {
+void draw_header(PageHeader& state, const opxy::SynthScreenInput& input, Frame& frame,
+                 const i32* values, bool shifted) {
     const char* const main_titles[8] = {"velocity", "depth", "rate hz", "speaker",
                                         "bark", "bell", "noise", "decay"};
     const char* const shift_titles[8] = {"vel sens", "hammer", "attack", "balance",
@@ -140,13 +141,13 @@ void controls(Frame& frame, const Camera& view, const i32* shown) {
     }
 }
 
-void keyboard(Frame& frame, const Camera& view, const Input& input) {
-    // The local SDK lends synth screens a pitch bitmap in the otherwise unused
-    // pad snapshot. A stock SDK has only counts; never invent a note for them.
+void keyboard(Frame& frame, const Camera& view, const opxy::SynthScreenInput& input) {
+    // A host with the native held-pitch snapshot lights the keys that are down.
+    // Without it, leave every key at rest rather than invent a note.
     u32 down[2] = {};
-    if (input.trigger_controls[4] == 1) {
+    if (input.hasHeldPitches()) {
         for (int note = 0; note < 128; ++note) {
-            if (!(static_cast<u32>(input.trigger_controls[note / 32]) & (1u << (note % 32)))) continue;
+            if (!input.pitchHeld(static_cast<u32>(note))) continue;
             int key = note - 33; // A1..C7; fold overflow by whole octaves.
             while (key < 0) key += 12;
             while (key >= 64) key -= 12;
@@ -165,9 +166,9 @@ void keyboard(Frame& frame, const Camera& view, const Input& input) {
         // All keys meet the same rail. Raise only the tip of each 23-unit sharp.
         Matrix m = keybed;
         if (black) m.d -= 3 * Camera::vertical / 23;
-        if (pressed && !input.reduced_motion) m.d += black ? 112 : 92;
+        if (pressed && !input.reducedMotion()) m.d += black ? 112 : 92;
         const u32 shade = black ? (pressed ? 3 : 2) : (pressed ? 1 : 0);
-        affine(frame, 50 + key, m, shade, fill_and_stroke);
+        affine(frame, 50 + key, m, shade, Paint::fill_and_stroke);
         if (!black) {
             keybed.x += 6 * keybed.a;
             keybed.y += 6 * keybed.b;
@@ -181,16 +182,18 @@ inline void display_reset(DisplayState& state) {
     state.header.reset();
 }
 
-inline void display(DisplayState& state, const opxy::draw::Input& input, Frame& frame) {
+inline void display(DisplayState& state, const opxy::SynthScreenInput& input, Frame& frame) {
     using namespace opxy::draw;
-    if (!input.reduced_motion)
-        state.phase = (state.phase + clamp(input.elapsed, 0, 102)) & 16383u;
-    const int drift = input.reduced_motion ? 0 : sine((state.phase * 3600u) >> 14) * 50 / unit;
+    if (!input.reducedMotion())
+        state.phase = (state.phase + clamp(input.elapsed(), 0, 102)) & 16383u;
+    const int drift = input.reducedMotion() ? 0 : sine((state.phase * 3600u) >> 14) * 50 / unit;
     const Turn yaw = rotation(220 + drift);
     const Camera view{{zoom(yaw.cos), zoom(yaw.sin)}};
-    const ShiftRow& shift = shift_row(input);
-    const i32* values = shift.held ? shift.values : input.slots;
-    draw_header(state.header, input, frame, values, shift.held);
+    const auto instrument = input.track().asInstrument();
+    const ShiftRow* shift = instrument ? &shift_row(instrument.value()) : nullptr;
+    const bool shifted = shift && shift->held;
+    const i32* values = shifted ? shift->values : input.slots().data();
+    draw_header(state.header, input, frame, values, shifted);
     cabinet(frame, view);
     controls(frame, view, values + 4 * state.header.page);
     keyboard(frame, view, input);

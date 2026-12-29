@@ -1,5 +1,9 @@
 # Wurli changelog
 
+## 2026-12-30
+
+- Use the trio SDK for strike velocity and animated keys. The sound, controls, presets and artwork are unchanged.
+
 ## 2026-12-29
 
 - Press any encoder for Bark, Bell, Noise and Decay. Hold Shift on either page for touch, voicing and reed adjustments.

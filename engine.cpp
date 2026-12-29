@@ -1,7 +1,7 @@
 #include "core.h"
 #include "engine_math.h"
 #include "wurli_tables.h"
-#include <opxy/q31.hpp>
+#include <opxy/math/Q31.hpp>
 
 // wurli — a reduced fixed-point port of openwurli's Wurlitzer 200A physical
 // model (hal0zer0/openwurli, GPL-3.0) for the open-xy SDK. Strike velocity

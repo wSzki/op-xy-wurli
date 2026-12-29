@@ -1,25 +1,26 @@
 # Machine development
 
 This repository holds Wurli (`wurli`). The machine is at the repository root.
-Read README.md and use the [Open-XY SDK](https://github.com/etcetc000/open-xy)
-on `staging`, normally checked out beside this repository as `../open-xy`.
-Adjust that path if the user already has the SDK elsewhere.
+Read README.md and use the [Open-XY SDK](https://github.com/wSzki/open-xy) at
+commit `d519cf44b4c3c67a5bf5ed19e3bca1bd1ff202f7`, normally checked out beside
+this repository as `../open-xy`. Adjust that path if the user already has the
+SDK elsewhere.
 
-1. Read the [machine API](https://github.com/etcetc000/open-xy/blob/staging/docs/api.md),
-   follow the [UX conventions](https://github.com/etcetc000/open-xy/blob/staging/docs/ux.md)
+1. Read the [machine API](https://github.com/wSzki/open-xy/blob/d519cf44b4c3c67a5bf5ed19e3bca1bd1ff202f7/docs/api.md),
+   follow the [UX conventions](https://github.com/wSzki/open-xy/blob/d519cf44b4c3c67a5bf5ed19e3bca1bd1ff202f7/docs/ux.md)
    for controls, pages, screens and motion, and read the relevant [core machines](https://github.com/etcetc000/open-xy-core-machines):
    Macro Osc for two-page synths, Karplus or 2op FM for four-control synths,
    Ring Mod or Ping Pong for effects, Timestretch
    for sample engines. They are the worked examples; this repository holds the
    user's implementation. Use the actual parameter count: four controls keep
    the stock header. For five to eight controls, keep the generated shared
-   `opxy/page_header.hpp` header and its SVG bindings: fixed rows, lowercase
+   `opxy/ui/PageHeader.hpp` header and its SVG bindings: fixed rows, lowercase
    titles, active-row emphasis, any encoder press switches pages. Repeat the
    same saved parameter in columns without alternates; never invent filler
    parameters. Format captions in real units and keep artwork below y=38.
    Preserve licences and attribution when reusing code.
    When the user wants colorful artwork, consider the optional
-   [color design guidance](https://github.com/etcetc000/open-xy/blob/staging/docs/ux.md#color-design-guidance).
+   [color design guidance](https://github.com/wSzki/open-xy/blob/d519cf44b4c3c67a5bf5ed19e3bca1bd1ff202f7/docs/ux.md#color-design-guidance).
    Adapt it to the user's visual intent; palette size, metaphors and contrast
    targets are suggestions rather than additional validation or catalog rules.
 2. Implement through public `<opxy/...>` headers. Keep code, metadata, artwork
@@ -29,8 +30,8 @@ Adjust that path if the user already has the SDK elsewhere.
    platform conditionals. Audio callbacks must not allocate, block, log, do I/O
    or call graphics.
    For a colorful synth, offer a developer-authored grayscale variant following
-   [grayscale artwork](https://github.com/etcetc000/open-xy/blob/staging/docs/display.md#grayscale-artwork).
-   Declare SDK 1.5 and `"graphics": {"grayscale": "panel.grayscale.svg.fragment"}`
+   [grayscale artwork](https://github.com/wSzki/open-xy/blob/d519cf44b4c3c67a5bf5ed19e3bca1bd1ff202f7/docs/display.md#grayscale-artwork).
+   Declare `"graphics": {"grayscale": "panel.grayscale.svg.fragment"}`
    in machine.json. Start from a copy of the original artwork; preserve bound
    node/text/palette IDs, types, origins, fill/none behavior and mutable-path
    topology. Author the grayscale fills, strokes, text and every animation
@@ -52,8 +53,8 @@ Adjust that path if the user already has the SDK elsewhere.
    `sdk.py test --machine .` validates both declared SVGs and their bindings;
    browser appearance still needs visual review.
 4. After local testing and audition, propose hardware validation. Follow the SDK's
-   [build guide](https://github.com/etcetc000/open-xy/blob/staging/docs/build.md)
-   and [hardware profiling guide](https://github.com/etcetc000/open-xy/blob/staging/docs/profiling.md).
+   [build guide](https://github.com/wSzki/open-xy/blob/d519cf44b4c3c67a5bf5ed19e3bca1bd1ff202f7/docs/build.md)
+   and [hardware profiling guide](https://github.com/wSzki/open-xy/blob/d519cf44b4c3c67a5bf5ed19e3bca1bd1ff202f7/docs/profiling.md).
    Prepare a profiling-enabled build from committed source, request a device test
    if not already authorized, and wait for confirmation of installation/reboot.
    Collect a complete run (hardware profiling's "Collect a run"), generate the
@@ -61,7 +62,7 @@ Adjust that path if the user already has the SDK elsewhere.
    Never invent a CPU number from host checks. If hardware is unavailable, report
    that validation remains pending; a maintainer can run the batch.
 5. If publication is requested, follow
-   [catalog submission](https://github.com/etcetc000/open-xy/blob/staging/docs/catalog.md#submit-a-machine).
+   [catalog submission](https://github.com/wSzki/open-xy/blob/d519cf44b4c3c67a5bf5ed19e3bca1bd1ff202f7/docs/catalog.md#submit-a-machine).
    New or changed draft/published entries require the hardware `cpu` record for
    the exact pinned commit. A new machine revision needs a new measurement.
    The catalog PR targets `staging` and changes only `catalog/machines.json`.
