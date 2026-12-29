@@ -11,8 +11,10 @@ Fixed-point conventions (verified bit-exact against a float64 reference):
     node-capacitance ratio is compensated per note as ratio_eff = C_REED_RATIO/S15.
   - mode frequency ratios are Q24 (1.0 = 2^24); ratio 7 reaches ~118.6.
   - node capacitance m and beta run in Q30 (m exceeds 1.0 physically).
-  - the law LUT has 257 knots over the note's full swing and is indexed directly
-    by the top bits of W = (1 + sign*d)/2 (Q30).
+  - d is the encoded model displacement (DS_SCALE of the raw model units); the
+    law LUT has 257 knots over |d| <= 1, i.e. over the note's physical swing
+    divided by DS_SCALE, and is indexed directly by the top bits of
+    W = (1 + sign*d)/2 (Q30).
 
 Run:  python3 tools/gen_tables.py   (writes wurli_tables.h next to this file's parent)
 """
@@ -41,7 +43,9 @@ VOICING_SLOPE = -0.04
 SWING_MIN_MM = 0.02
 PLATE_ACTIVE_LENGTH_MM = 6.0
 MIN_DECAY_RATE = 3.0
-DS_SCALE = 0.92          # keeps the 7-mode sum within +-1.0 (openwurli peaks 1.075)
+DS_SCALE = 0.92          # Q31 amplitude headroom: keeps the 7-mode sum within +-1.0
+                         # (openwurli peaks 1.075). Encoding only; the pickup
+                         # coordinate divides it back out (1 unit = swing/0.92 mm).
 S15_CAP = 0.98           # keeps |s|*S15 below 1.0 in Q31
 NORM = 14.31  # global level: calibrated so note 60 peaks mid-gate (see README)
 
@@ -598,6 +602,7 @@ def fundamental_decay_rate(m):
 
 
 def log_interp_by_side(m, knots):
+    """Log-linear positive knots, clamped separately across the 52/53 break."""
     bass = m <= 52
     side = [(k, v) for (k, v) in knots if (k <= 52) == bass]
     prev = None
@@ -605,14 +610,20 @@ def log_interp_by_side(m, knots):
         if k >= m:
             if prev is not None and k > m:
                 t = (m - prev[0]) / (k - prev[0])
-                return math.exp(prev[1] * (1.0 - t) + math.log(v) * t)
+                return math.exp(math.log(prev[1]) * (1.0 - t) + math.log(v) * t)
             return v
         prev = (k, v)
     return prev[1]
 
 
 def pickup_swing_mm(m):
-    return max(log_interp_by_side(m, PROVISIONAL_FF_SWING_MM), SWING_MIN_MM) * DS_SCALE
+    """Physical ff swing at the pickup, mm per unit of model displacement.
+
+    Upstream `pickup_swing_mm_with_config` at swing_scale 1.0. DS_SCALE is
+    Q31 headroom on the encoded amplitudes, not a physical swing reduction;
+    the engine's LUT coordinate reverses it (encoded unit -> mm / DS_SCALE).
+    """
+    return max(log_interp_by_side(m, PROVISIONAL_FF_SWING_MM), SWING_MIN_MM)
 
 
 def register_trim_db(m):
@@ -654,22 +665,7 @@ AIR_DRAG_DB_PER_MM = [  # openwurli tables.rs PROVISIONAL_AIR_DRAG_DB_PER_MM (24
 
 
 def air_drag_db_per_mm(m):
-    # Piecewise log-linear on each register side of the 52/53 break, exact at
-    # the knots, clamped beyond the outer knots. Deliberately not
-    # log_interp_by_side: that helper (shared with pickup_swing_mm) raises e to
-    # the raw previous knot instead of its log, which overflows the engine's
-    # drag coefficient for these dB values; fixing it in place would recalibrate
-    # the pickup tables.
-    side = [(k, v) for (k, v) in AIR_DRAG_DB_PER_MM if (k <= 52) == (m <= 52)]
-    prev = None
-    for k, v in side:
-        if k >= m:
-            if prev is not None and k > m:
-                t = (m - prev[0]) / (k - prev[0])
-                return math.exp(math.log(prev[1]) * (1.0 - t) + math.log(v) * t)
-            return v
-        prev = (k, v)
-    return prev[1]
+    return log_interp_by_side(m, AIR_DRAG_DB_PER_MM)
 
 
 def variation_hash(m, seed):
@@ -725,8 +721,9 @@ def band_sign(m):
 
 
 def rms_proxy(source, f0, fc):
+    """H1..H8 pickup proxy; source accepts normalized reed displacement."""
     n = 64
-    s = [source(math.tau * i / n) for i in range(n)]
+    s = [source(math.sin(math.tau * i / n)) for i in range(n)]
     total = 0.0
     for h in range(1, 9):
         re = im = 0.0
@@ -744,8 +741,8 @@ def rms_proxy(source, f0, fc):
 def strike_gain(m, law, swing, i, s15):
     # openwurli output_scale_with_config at strike step i of 16: the pickup
     # traverses a smaller law swing at lower velocity (sigmoid^exponent), and
-    # the register trim fades in with velocity. Step 15 (v = 1.0) preserves the
-    # original calibrated post-pickup scale for this note; the curve is in
+    # the register trim fades in with velocity. Step 15 (v = 1.0) is the
+    # full-velocity calibrated post-pickup scale for this note; the curve is in
     # post-pickup (sensitivity/normalized) units, not raw pre-sensitivity gain.
     v_norm = (i + 1) / 16.0
     s = velocity_scurve(v_norm)
@@ -833,12 +830,13 @@ def emit():
         # dwell-free amplitudes and the runtime multiplies the strike's filter.
         amps = [DS_SCALE * BASE_MODE_AMPLITUDES[k] * var[k] * coup[k]
                 for k in range(NUM_MODES)]
-        swing = pickup_swing_mm(m)
+        swing = pickup_swing_mm(m)          # physical mm per model displacement unit
+        swing_enc = swing / DS_SCALE        # mm per encoded displacement unit (Q31 d)
         law = law_for(m)
         c_rest = law.eval(-PICKUP_REST_OFFSET_MM)
         lut = []
         for k in range(257):
-            u = -PICKUP_REST_OFFSET_MM - swing + (k / 256.0) * 2.0 * swing
+            u = -PICKUP_REST_OFFSET_MM - swing_enc + (k / 256.0) * 2.0 * swing_enc
             lut.append(law.eval(u) - c_rest)
             max_abs_s = max(max_abs_s, abs(lut[-1]))
         center = min(max(5.0 * f0d, 200.0), 2000.0)
@@ -848,7 +846,7 @@ def emit():
             decay=[min(math.exp(-d / 8.686 / FS), 0.999999) for d in decay_db],
             lut=lut, swing=swing, bq=bq,
             vel_exp=velocity_exponent(m),
-            drag_c=(air_drag_db_per_mm(m) / 8.686) * swing,
+            drag_c=(air_drag_db_per_mm(m) / 8.686) * swing_enc,
             law=law,
         ))
 
@@ -887,7 +885,7 @@ def emit():
     w(f"const double LAW_SCALE = {S15!r};")
     w("")
     w("struct NoteData {")
-    w(f"    opxy::i32 law[257];               // pickup source over the note's swing, Q31")
+    w("    opxy::i32 law[257];               // pickup source over |d|<=1 = swing/DS_SCALE mm, Q31")
     w(f"    opxy::i32 amps[{MODE_KEEP}];                // mode amplitudes (base x variation x coupling), Q31")
     w(f"    opxy::i32 decay[{MODE_KEEP}];               // per-sample multiplicative decay, Q31")
     w(f"    opxy::i32 decay2[{MODE_KEEP}];              // decay squared (half-rate decay), Q31")
@@ -897,7 +895,7 @@ def emit():
     w("    opxy::i32 detune;                 // per-note detune factor, Q30 (may exceed 1.0)")
     w("    opxy::i32 band;                   // +1 finger band above the reed (bass), -1 below")
     w("    opxy::i32 noise_b[4];             // bandpass b0/2, b2/2, -a1/2, -a2/2, Q31")
-    w("    opxy::i32 noise_amp;              // burst amplitude 0.025, Q31")
+    w("    opxy::i32 noise_amp;              // burst amplitude 0.025 model units, DS-encoded, Q31")
     w("    opxy::i32 noise_decay;            // per-sample burst decay, Q31")
     w("    double vel_exp;                   // velocity exponent for this reed (openwurli tables.rs)")
     w("    double drag_c;                    // mode-0 air drag, nepers/s per unit amplitude")
@@ -924,7 +922,7 @@ def emit():
         w(f"        {1 if band_sign(m) > 0 else -1},")
         bq = b["bq"]
         w("        {" + ", ".join(str(q31(bq[k] / 2.0)) for k in ("b0", "b2", "a1", "a2")) + "},")
-        w(f"        {q31(0.025)},")
+        w(f"        {q31(0.025 * DS_SCALE)},")
         w(f"        {q31(math.exp(-1.0 / (0.003 * FS)))},")
         w(f"        {b['vel_exp']!r},")
         w(f"        {b['drag_c']!r},")
