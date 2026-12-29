@@ -2,6 +2,21 @@
 
 ## 2026-12-29
 
+Keep the original four control positions. Start Bark, Bell, Noise and Age
+at zero. Set Decay to 100 for the original ring with no extra damping.
+Turn right for a longer ring. Center the other Shift controls at 50
+(`0x40000000`). Rename Curve to Sensitivity (Vel Sens) in the same slot.
+Turn right for a louder strike in Auto. Fixed velocities bypass Sensitivity.
+
+Use the matching factory presets. Four-control native saves store zero in
+slot 8, now the shortest ring. Set Decay to 100 by hand on those saves.
+For earlier 16-control saves, subtract each old Decay and Curve value
+from 100. Use `sensitivity` instead of `curve` in patch JSON.
+
+Capture the strike controls at the first nonzero pitch. Apply Bark and
+Decay per block so automation can change a ringing note without restarting
+the reed.
+
 Keep the original eight voices and all five reed modes. Split pickup and
 speaker differences into whole units and a nonnegative fraction, preserving
 the full product and its rounding. Compute the 1–10 Hz tremolo increment

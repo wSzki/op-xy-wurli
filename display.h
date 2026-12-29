@@ -1,8 +1,14 @@
 #pragma once
 #include <opxy/draw.hpp>
+#include <opxy/page_header.hpp>
 
 namespace wurli {
 // Matches resources.display in definition.json: paths, points, nodes, texts, palette.
-using Frame = opxy::draw::AffineFrame<0, 0, 121, 0, 4>;
-struct DisplayState { opxy::u32 phase; };
+constexpr opxy::u32 header_start = 121;
+using Frame = opxy::draw::AffineFrame<0, 0, header_start + opxy::draw::page_header_nodes,
+                                      opxy::draw::page_header_texts, 4>;
+struct DisplayState {
+    opxy::u32 phase;
+    opxy::draw::PageHeader header;
+};
 }

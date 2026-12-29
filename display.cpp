@@ -1,4 +1,6 @@
 #include "display.h"
+#include <opxy/synth_shift.hpp>
+#include <opxy/text/TextBuilder.hpp>
 
 namespace wurli {
 namespace {
@@ -6,16 +8,58 @@ using namespace opxy::draw;
 using opxy::i32;
 using opxy::u32;
 
+// The SDK header calls place() for ordinary upright nodes. Give it a view of
+// our affine frame so those eight translations go straight into the matrices.
+struct HeaderView {
+    static constexpr u32 node_count = Frame::node_count, text_count = Frame::text_count;
+    decltype(Frame::nodes)& nodes;
+    decltype(Frame::texts)& texts;
+    decltype(Frame::header)& header;
+
+    friend void place(HeaderView& view, u32 node, i32 x, i32 y, i32 scale, u32 shade, Paint paint) {
+        affine(view, node, {scale, 0, 0, scale, x, y}, shade, paint);
+    }
+};
+
+void draw_header(PageHeader& state, const Input& input, Frame& frame, const i32* values, bool shifted) {
+    const char* const main_titles[8] = {"velocity", "depth", "rate hz", "speaker",
+                                        "bark", "bell", "noise", "decay"};
+    const char* const shift_titles[8] = {"vel sens", "hammer", "attack", "balance",
+                                         "age", "stretch", "drag", "pickup"};
+    char captions[8][header_capacity];
+    for (int i = 0; i < 8; ++i) {
+        const i32 value = values[i];
+        if (!shifted && i == 0) {
+            const i32 velocity = value < 0 ? 0 : value >> 24;
+            if (velocity) opxy::text::TextBuilder(captions[i]).appendInteger(velocity);
+            else copy(captions[i], header_capacity, "Auto");
+        } else if (!shifted && i == 2) {
+            // Round the 1..10 Hz tremolo range to tenths.
+            const u32 rate = value < 0 ? 0 : static_cast<u32>(value);
+            const i32 tenths = 10 + (((rate >> 10) * 90 + (1u << 20)) >> 21);
+            opxy::text::TextBuilder(captions[i]).appendDecimal(tenths, 1);
+        } else {
+            header_amount(captions[i], header_capacity, value);
+        }
+    }
+    // Both banks are in column order, so the same shown slots drive each.
+    HeaderView view{frame.nodes, frame.texts, frame.header};
+    page_header(state, input, view, shifted ? shift_titles : main_titles, captions, header_start);
+}
+
+// Fit the complete swivel between the two-row header and the screen edge.
+constexpr i32 zoom(i32 value) { return value * 15 / 16; }
+
 // Local coordinates are pixels along the keyboard, toward the player and up.
 // Project the two tangent vectors of each surface, not its individual vertices.
 struct Camera {
     Turn yaw;
-    static constexpr i32 vertical = 887;  // cos(30 degrees), Q10
+    static constexpr i32 vertical = zoom(887);  // cos(30 degrees), Q10
 
     Matrix deck(i32 x, i32 y, i32 z) const {
         return {yaw.cos, -yaw.sin / 2, yaw.sin, yaw.cos / 2,
                 240 * unit + x * yaw.cos + y * yaw.sin,
-                102 * unit - x * (yaw.sin / 2) + y * (yaw.cos / 2) - z * vertical};
+                113 * unit - x * (yaw.sin / 2) + y * (yaw.cos / 2) - z * vertical};
     }
     Matrix front(i32 x, i32 y, i32 z) const {
         Matrix m = deck(x, y, z);
@@ -51,6 +95,7 @@ void cabinet(Frame& frame, const Camera& view) {
     const Matrix bed = view.deck(0, 0, 0);
     affine(frame, 17, bed);
     affine(frame, 18, bed);
+    affine(frame, 20, bed);
     affine(frame, 119, bed);
     const Matrix lid = view.deck(0, 0, 30);
     affine(frame, 21, lid);
@@ -70,7 +115,7 @@ void cabinet(Frame& frame, const Camera& view) {
     }
 }
 
-void controls(Frame& frame, const Camera& view, const Input& input) {
+void controls(Frame& frame, const Camera& view, const i32* shown) {
     // Scale the collars, caps and pointers together, not the spacing on the panel.
     Matrix collar = view.fascia(-48);
     const i32 step_x = 32 * collar.a, step_y = 32 * collar.b;
@@ -84,7 +129,7 @@ void controls(Frame& frame, const Camera& view, const Input& input) {
         cap.x += 3 * view.yaw.sin;
         cap.y += 3 * (view.yaw.cos / 2);
         affine(frame, 114 + i, cap);
-        const Turn t = sweep(input.parameters[i], 1400);
+        const Turn t = sweep(shown[i], 1400);
         const Matrix pointer = {floor_q10(cap.a * t.cos + cap.c * t.sin),
                                 floor_q10(cap.b * t.cos + cap.d * t.sin),
                                 floor_q10(cap.c * t.cos - cap.a * t.sin),
@@ -131,16 +176,23 @@ void keyboard(Frame& frame, const Camera& view, const Input& input) {
 }
 } // namespace
 
-inline void display_reset(DisplayState& state) { state.phase = 0; }
+inline void display_reset(DisplayState& state) {
+    state.phase = 0;
+    state.header.reset();
+}
 
 inline void display(DisplayState& state, const opxy::draw::Input& input, Frame& frame) {
     using namespace opxy::draw;
     if (!input.reduced_motion)
         state.phase = (state.phase + clamp(input.elapsed, 0, 102)) & 16383u;
     const int drift = input.reduced_motion ? 0 : sine((state.phase * 3600u) >> 14) * 50 / unit;
-    const Camera view{rotation(220 + drift)};
+    const Turn yaw = rotation(220 + drift);
+    const Camera view{{zoom(yaw.cos), zoom(yaw.sin)}};
+    const ShiftRow& shift = shift_row(input);
+    const i32* values = shift.held ? shift.values : input.slots;
+    draw_header(state.header, input, frame, values, shift.held);
     cabinet(frame, view);
-    controls(frame, view, input);
+    controls(frame, view, values + 4 * state.header.page);
     keyboard(frame, view, input);
 }
 } // namespace wurli

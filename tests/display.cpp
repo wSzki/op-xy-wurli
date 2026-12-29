@@ -1,5 +1,7 @@
 #include "../display.cpp"
+#include <opxy/testing/Doubles.hpp>
 #include <cassert>
+#include <cstring>
 #include <initializer_list>
 
 namespace {
@@ -21,12 +23,23 @@ bool turned(const Node& a, const Node& b) {
 struct Screen {
     wurli::DisplayState state{};
     opxy::draw::Input input{};
+    opxy::draw::ShiftRow shift{};
     wurli::Frame frame{};
 
-    Screen() { wurli::display_reset(state); }
+    Screen() {
+        wurli::display_reset(state);
+        page(0);
+    }
+
+    void page(unsigned index) {
+        shift.line = input.line = index;
+        for (unsigned i = 0; i < 4; ++i) input.shown[i] = 4 * index + i;
+    }
 
     void tick(int elapsed = 0) {
         input.elapsed = elapsed;
+        for (unsigned i = 0; i < 4; ++i) input.parameters[i] = input.slots[input.shown[i]];
+        opxy::testing::setSynthShiftRow(input.track, shift);
         wurli::display(state, input, frame);
         assert(opxy::draw::valid(frame));
     }
@@ -113,19 +126,89 @@ void keyboard(bool reduced_motion) {
 void controls(bool reduced_motion) {
     Screen screen;
     screen.input.reduced_motion = reduced_motion;
+    for (unsigned bank = 0; bank < 4; ++bank) {
+        screen.page(bank % 2);
+        screen.shift.held = bank / 2;
+        screen.tick();
+        const auto rest = screen.frame;
+        for (unsigned control = 0; control < 4; ++control) {
+            auto& value = (screen.shift.held ? screen.shift.values : screen.input.slots)[screen.input.shown[control]];
+            value = 0x7fffffff;
+            screen.tick();
+            for (unsigned i = 0; i < 4; ++i) {
+                const auto& before = rest.nodes[42 + i];
+                const auto& now = screen.frame.nodes[42 + i];
+                if (i == control) assert(turned(before, now));
+                else assert(same_transform(before, now));
+            }
+            const char* high = bank == 0 && control == 0 ? "127" :
+                               bank == 0 && control == 2 ? "10.0" : "100";
+            assert(!std::strcmp(screen.frame.header[control], high));
+            value = 0;
+        }
+    }
+}
+
+void pages() {
+    using opxy::draw::unit;
+    Screen screen;
+    screen.input.slots[1] = 0x40000000;
+    screen.input.slots[2] = 0x416c0000;
+    screen.input.slots[7] = 0x7fff0000;
+    for (auto& value : screen.shift.values) value = 0x40000000;
+    screen.shift.values[4] = 0;
+    screen.input.trigger_controls[4] = 1;
     screen.tick();
     const auto rest = screen.frame;
-    for (unsigned control = 0; control < 4; ++control) {
-        screen.input.parameters[control] = 0x7fffffff;
-        screen.tick();
-        for (unsigned i = 0; i < 4; ++i) {
-            const auto& before = rest.nodes[42 + i];
-            const auto& now = screen.frame.nodes[42 + i];
-            if (i == control) assert(turned(before, now));
-            else assert(same_transform(before, now));
-        }
-        screen.input.parameters[control] = 0;
+    screen.note(61, true);
+    screen.tick();
+
+    const auto& frame = screen.frame;
+    const auto& bar = frame.nodes[wurli::header_start];
+    auto row = [&](unsigned start, std::initializer_list<const char*> expected) {
+        for (auto text : expected) assert(!std::strcmp(frame.texts[start++].chars, text));
+    };
+    row(0, {"velocity", "depth", "rate hz", "speaker", "Auto", "50", "5.6", "0"});
+    row(8, {"bark", "bell", "noise", "decay", "0", "0", "0", "100"});
+    assert(bar.y == 0 && frame.texts[0].y < frame.texts[8].y);
+    assert(key(frame, 61).shade != key(rest, 61).shade);
+
+    screen.shift.held = 1;
+    screen.tick();
+    row(0, {"vel sens", "hammer", "attack", "balance", "50", "50", "50", "50"});
+    row(8, {"age", "stretch", "drag", "pickup", "0", "50", "50", "50"});
+    assert(bar.y == 0 && turned(frame.nodes[42], rest.nodes[42]));
+    assert(key(frame, 61).d > key(rest, 61).d);
+
+    // A press reroutes the encoders immediately, while the bar travels.
+    screen.page(1);
+    screen.tick(16);
+    assert(bar.y == 0 && !std::strcmp(frame.header[0], "0"));
+    screen.tick(16);
+    assert(bar.y > 0 && bar.y < 18 * unit);
+    screen.tick(154);
+    row(0, {"age", "stretch", "drag", "pickup", "0", "50", "50", "50"});
+    row(8, {"vel sens", "hammer", "attack", "balance"});
+    assert(frame.texts[0].y > frame.texts[8].y);
+    for (int i = 0; i < 8; ++i) {
+        const auto& step = frame.nodes[wurli::header_start + i];
+        assert(step.x == 60 * i * unit && step.y == 18 * unit);
+        assert(step.a == unit && step.d == unit && !step.b && !step.c);
+        assert(step.paint == opxy::draw::Paint::keep);
     }
+    screen.input.slots[5] = 0x20000000;
+    screen.shift.held = 0;
+    screen.tick();
+    row(0, {"bark", "bell", "noise", "decay", "0", "25", "0", "100"});
+    row(8, {"velocity", "depth", "rate hz", "speaker"});
+    assert(bar.y == 18 * unit && key(frame, 61).shade != key(rest, 61).shade);
+    screen.note(61, false);
+    screen.input.reduced_motion = 1;
+    screen.input.slots[0] = 0x01000000;
+    screen.page(0);
+    screen.tick();
+    row(4, {"1", "50", "5.6", "0"});
+    assert(bar.y == 0 && key(frame, 61).shade == key(rest, 61).shade);
 }
 
 void knob_row(const wurli::Frame& frame) {
@@ -184,5 +267,6 @@ int main() {
     keyboard(true);
     controls(false);
     controls(true);
+    pages();
     motion();
 }

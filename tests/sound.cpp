@@ -90,14 +90,24 @@ opxy::i32 velocity_bin_edge(unsigned choice, bool top) {
     return (opxy::i32)(top ? base + 0xffffffull : base);
 }
 
-// depth/rate/speaker keep their meanings; slot 0 carries the knob word.
-void fill_params(opxy::i32* p, unsigned velocity_choice,
+// The render vector has eight main words followed by eight Shift words.
+// opxy::parameter_slots counts only the main bank.
+enum Control : unsigned {
+    Bark = 4, Bell, Noise, Decay, Sensitivity = 8, Hammer, Attack, Balance,
+    Age, Stretch, Drag, Pickup, ControlCount
+};
+using Params = opxy::i32[ControlCount];
+
+void fill_params(Params& p, unsigned velocity_choice,
                  double depth, double rate, double speaker) {
     p[0] = velocity_word(velocity_choice);
     p[1] = q31_of(depth);
     p[2] = q31_of(rate);
     p[3] = q31_of(speaker);
-    for (unsigned i = 4; i < opxy::parameter_slots; ++i) p[i] = 0;
+    for (unsigned i = Bark; i < Decay; ++i) p[i] = 0;
+    p[Decay] = 0x7fff0000;  // Native Q15 maximum, expanded to a render word.
+    for (unsigned i = Sensitivity; i < ControlCount; ++i) p[i] = 0x40000000;
+    p[Age] = 0;
 }
 
 wurli::Shared& shared_storage() {
@@ -109,7 +119,7 @@ wurli::Shared& shared_storage() {
 // given). velocity < 128 calls the note hook before start (the adapter's
 // ordering); 128 means "no hook call" — the engine's ff default must then
 // match an explicit note(127).
-void run(wurli::Voice& voice, opxy::i32* params, opxy::u32 pitch_hz_pitch,
+void run(wurli::Voice& voice, const Params& params, opxy::u32 pitch_hz_pitch,
          unsigned blocks, opxy::i32* storage, double* peaks, unsigned velocity = 127) {
     opxy::u32 pitch[opxy::block_frames];
     for (unsigned i = 0; i < opxy::block_frames; ++i) pitch[i] = pitch_hz_pitch;
@@ -131,7 +141,7 @@ void run(wurli::Voice& voice, opxy::i32* params, opxy::u32 pitch_hz_pitch,
 
 // Renders blocks [begin, begin + count) into storage, for sequences that
 // move parameters or strike again between blocks.
-void render_into(wurli::Voice& voice, opxy::i32* params, opxy::u32 pitch_hz_pitch,
+void render_into(wurli::Voice& voice, const Params& params, opxy::u32 pitch_hz_pitch,
                  unsigned begin, unsigned count, opxy::i32* storage) {
     opxy::u32 pitch[opxy::block_frames];
     for (unsigned i = 0; i < opxy::block_frames; ++i) pitch[i] = pitch_hz_pitch;
@@ -173,7 +183,9 @@ void held_c2_pitch_step() {
     bool network = true, speaker = true, audio = true;
     const opxy::i32 mixes[] = {0, 0x40000000, 0x7fffffff};
     for (auto mix : mixes) {
-        opxy::i32 params[opxy::parameter_slots] = {};
+        Params params;
+        fill_params(params, VEL_AUTO, 0.0, 0.0, 0.0);
+        params[0] = 0;  // Keep the original raw Auto word.
         params[3] = mix;
         long long s = 0, m = 0, r = 0, w = 0, hp = 0, lp = 0;
         // Trade leading silence for one extra retuned sample at a time,
@@ -247,10 +259,226 @@ void held_c2_pitch_step() {
     check(audio, "retuned C2 keeps the reference polarity and half-scale ceiling");
 }
 
+double energy(const opxy::i32* sig, unsigned begin, unsigned end) {
+    double sum = 0.0;
+    for (unsigned i = begin; i < end; ++i) sum += (double)sig[i] * sig[i];
+    return sum;
+}
+
+void held_controls() {
+    const unsigned blocks = 345, move = 64;
+    const opxy::u32 pitch = pitch_for_hz(261.6255653);
+    static opxy::i32 dry[blocks * opxy::block_frames], moved[blocks * opxy::block_frames];
+    wurli::Voice voice{};
+    Params p;
+    fill_params(p, VEL_AUTO, 0.0, 0.0, 0.0);
+    run(voice, p, pitch, blocks, dry, nullptr, 90);
+    p[Decay] = 0x7fffffff;
+    run(voice, p, pitch, blocks, moved, nullptr, 90);
+    check(same_samples(dry, moved, blocks),
+          "native and full Q31 Decay at 100 sound identical from attack through sustain");
+
+    // Both endpoints must use the original reed decay, not just agree with each other.
+    long long env = voice.mode_env[0];
+    const auto& reed = wurli::tabs::NOTE_DATA[60 - 33];
+    for (unsigned i = 0; i < opxy::block_frames; i += 2) {
+        env = product(env, reed.decay2[0]);
+        env -= product(voice.drag_k_q31 * 2LL, product(env, env));
+    }
+    render_into(voice, p, pitch, 0, 1, moved);
+    check(env > 0 && voice.mode_env[0] == env, "Decay 100 adds no damping to the natural reed");
+
+    // Wait until well past the attack. Continue the SAME note after each turn.
+    run(voice, p, pitch, move, moved, nullptr, 90);
+    p[Bark] = q31_of(1.0);
+    render_into(voice, p, pitch, move, blocks - move, moved);
+    p[Bark] = 0;
+    double before = 0.0, after = 0.0;
+    check(harmonic_ratio(dry, 261.9, 6615, 13230, &before)
+          && harmonic_ratio(moved, 261.9, 6615, 13230, &after)
+          && after > before, "Bark adds harmonics to a held C4");
+
+    double early = energy(dry, 4410, 6615), late = energy(dry, 17640, 22050);
+    bool shorter = true;
+    for (int setting : {0x40000000, 0}) {
+        p[Decay] = 0x7fff0000;
+        run(voice, p, pitch, move, moved, nullptr, 90);
+        p[Decay] = setting;
+        render_into(voice, p, pitch, move, blocks - move, moved);
+        const double next_early = energy(moved, 4410, 6615), next_late = energy(moved, 17640, 22050);
+        shorter &= next_late > 0.0 && next_late * early < next_early * late;
+        early = next_early;
+        late = next_late;
+    }
+    check(shorter, "lowering Decay from 100 to 50 to 0 shortens a held C4");
+}
+
+void strike_controls() {
+    const unsigned blocks = 64;
+    static opxy::i32 original[blocks * opxy::block_frames], changed[blocks * opxy::block_frames];
+    static opxy::i32 played[blocks * opxy::block_frames];
+    const struct { Control slot; const char* name; } controls[] = {
+        {Bell, "Bell"}, {Noise, "Noise"}, {Sensitivity, "Sensitivity"}, {Hammer, "Hammer"},
+        {Attack, "Attack"}, {Balance, "Balance"}, {Age, "Age"}, {Stretch, "Stretch"},
+        {Drag, "Drag"}, {Pickup, "Pickup"}
+    };
+    Params p;
+    fill_params(p, VEL_AUTO, 0.0, 0.0, 0.0);
+    wurli::Voice ref{}, chain{};
+    for (const auto& control : controls) {
+        bool audible = false, latched = true, reset = true;
+        const auto initial = p[control.slot];
+        for (double hz : {261.6255653, 440.0}) {
+            const auto pitch = pitch_for_hz(hz);
+            run(ref, p, pitch, blocks, original, nullptr, 80);
+            run(chain, p, 0, 1, nullptr, nullptr, 80);  // pending, no pitch yet
+            p[control.slot] = q31_of(1.0);
+            run(ref, p, pitch, blocks, changed, nullptr, 80);
+            audible |= !same_samples(original, changed, blocks);
+            render_into(chain, p, pitch, 0, 1, played);
+            p[control.slot] = initial;  // move during the ramp and noise burst
+            render_into(chain, p, pitch, 1, blocks - 1, played);
+            latched &= same_samples(changed, played, blocks);
+            wurli::note(chain, shared_storage(), 80);
+            wurli::start(chain, shared_storage(), 1);
+            render_into(chain, p, pitch, 0, blocks, played);
+            reset &= same_samples(original, played, blocks);
+        }
+        std::printf("     %s: ", control.name);
+        check(audible && latched && reset, "changes sound at first pitch, holds until restrike");
+    }
+}
+
+void control_response() {
+    const unsigned blocks = 207;
+    static opxy::i32 sig[blocks * opxy::block_frames], fixed[blocks * opxy::block_frames];
+    Params p;
+    wurli::Voice v{};
+    const auto play = [&](Control slot, double setting, double hz, unsigned velocity) {
+        fill_params(p, VEL_AUTO, 0.0, 0.0, 0.0);
+        p[slot] = q31_of(setting);
+        run(v, p, pitch_for_hz(hz), blocks, sig, nullptr, velocity);
+    };
+    // C4's first inharmonic partial rings near 1.64 kHz, clear of H6 and H7.
+    // Normalize to the fundamental to reject simple changes in gain.
+    const auto partial = [&]() {
+        return tone_power(sig, 882, 5292, 1641.0) / tone_power(sig, 882, 5292, 261.9);
+    };
+    const double c4 = 261.6255653;
+    play(Bell, 0.0, c4, 80);
+    const double natural = partial();
+    play(Bell, 1.0, c4, 80);
+    check(natural > 0.0 && partial() > natural, "Bell lifts the first upper mode relative to C4");
+
+    // The first millisecond of a bass strike is dominated by the noise burst.
+    play(Noise, 0.0, 55.0, 127);
+    const double burst = energy(sig, 0, 44);
+    play(Noise, 1.0, 55.0, 127);
+    check(burst > 0.0 && energy(sig, 0, 44) > burst, "Noise strengthens the attack burst");
+
+    double sensitivity[3], hammer[3], attack[3], balance[3], stretch[3], drag[3], pickup[3];
+    bool fixed_unchanged = true, sounding = true;
+    for (unsigned i = 0; i < 3; ++i) {
+        const double setting = i * 0.5;
+        play(Sensitivity, setting, c4, 64);
+        sensitivity[i] = energy(sig, 4410, 13230);
+        p[0] = velocity_word(64);
+        run(v, p, pitch_for_hz(c4), blocks, i ? sig : fixed, nullptr, 110);
+        if (i) fixed_unchanged &= same_samples(fixed, sig, blocks);
+        play(Hammer, setting, c4, 80);
+        hammer[i] = partial();
+        play(Attack, setting, c4, 80);
+        attack[i] = energy(sig, 0, 128) / energy(sig, 4410, 13230);
+        play(Balance, setting, 130.8127827, 80);
+        const double bass = energy(sig, 4410, 13230);
+        play(Balance, setting, 1046.5022, 80);
+        balance[i] = energy(sig, 4410, 13230) / bass;
+        play(Stretch, setting, c4, 80);
+        stretch[i] = partial();
+        play(Drag, setting, 1046.5022, 127);
+        drag[i] = energy(sig, 11025, 13230) / energy(sig, 2205, 4410);
+        play(Pickup, setting, c4, 80);
+        sounding &= harmonic_ratio(sig, 261.9, 4410, 13230, &pickup[i]);
+    }
+    check(0.0 < sensitivity[0] && sensitivity[0] < sensitivity[1] && sensitivity[1] < sensitivity[2],
+          "higher Sensitivity makes a middle Auto strike louder");
+    check(fixed_unchanged, "Sensitivity has no effect on fixed velocity");
+    check(hammer[0] < hammer[1] && hammer[1] < hammer[2], "harder Hammer excites more upper mode");
+    check(attack[0] > attack[1] && attack[1] > attack[2], "longer Attack softens the leading edge");
+    check(balance[0] < balance[1] && balance[1] < balance[2], "Balance tilts from bass to treble");
+    check(stretch[0] < stretch[1] && stretch[2] < stretch[1],
+          "both Stretch extremes move energy away from the natural upper mode");
+    check(drag[0] > drag[1] && drag[1] > drag[2], "more Drag damps a hard treble strike faster");
+    check(sounding && pickup[0] < pickup[1] && pickup[1] < pickup[2],
+          "a closer Pickup increases harmonic richness");
+}
+
+// Time many cycles after the burst on a medium strike, where there is one
+// rising zero crossing per period. The ratio cancels the reed's base tuning.
+double period(const opxy::i32* sig) {
+    double first = 0.0, last = 0.0;
+    unsigned count = 0;
+    for (unsigned i = 2205; i < 13230; ++i) {
+        if (sig[i - 1] >= 0 || sig[i] < 0) continue;
+        last = i - sig[i] / ((double)sig[i] - sig[i - 1]);
+        if (!count++) first = last;
+    }
+    return count > 1 ? (last - first) / (count - 1) : 0.0;
+}
+
+void aged_tuning() {
+    const unsigned blocks = 207;
+    static opxy::i32 a[blocks * opxy::block_frames], b[blocks * opxy::block_frames];
+    Params p;
+    wurli::Voice v{}, repeat{};
+    bool stable = true;
+    double low = 2.0, high = 0.0;
+    for (double hz : {261.6255653, 329.6275569, 391.995436, 440.0}) {
+        fill_params(p, VEL_AUTO, 0.0, 0.0, 0.0);
+        run(v, p, pitch_for_hz(hz), blocks, a, nullptr, 64);
+        const double original = period(a);
+        p[Age] = q31_of(1.0);
+        run(v, p, pitch_for_hz(hz), blocks, a, nullptr, 64);
+        run(repeat, p, pitch_for_hz(hz), blocks, b, nullptr, 64);
+        const double aged = period(a);
+        stable &= same_samples(a, b, blocks) && original > 0.0 && aged > 0.0;
+        if (aged > 0.0) {
+            low = std::min(low, original / aged);
+            high = std::max(high, original / aged);
+        }
+    }
+    check(stable && high - low > 0.0001, "Age changes tuning by key and repeats exactly");
+}
+
+void control_extremes() {
+    Params p;
+    wurli::Voice v{};
+    double peaks[64];
+    bool bounded = true;
+    for (double speaker : {0.0, 1.0}) {
+        for (unsigned setting = 0; setting < 4; ++setting) {
+            fill_params(p, VEL_AUTO, 0.0, 0.0, speaker);
+            std::fill(p + Bark, p + ControlCount, setting ? q31_of(1.0) : 0);
+            if (setting >= 2) {
+                // Maximum drive with short attack and minimum damping, both tilts.
+                p[Attack] = p[Drag] = 0;
+                if (setting == 2) p[Balance] = 0;
+            }
+            for (unsigned midi = 33; midi <= 96; ++midi) {
+                const double hz = 440.0 * std::pow(2.0, (midi - 69.0) / 12.0);
+                run(v, p, pitch_for_hz(hz), 64, nullptr, peaks);
+                const double peak = *std::max_element(peaks, peaks + 64);
+                bounded &= peak > 0.0 && peak <= PEAK_DECLARED;
+            }
+        }
+    }
+    check(bounded, "all 64 keys sound within the declared peak at control extremes, dry and wet");
+}
+
 }  // namespace
 
 int main() {
-    static opxy::i32 params[opxy::parameter_slots];
+    static Params params;
 
     // Reference strikes for the velocity-knob checks, filled by check 18 and
     // read by 19: choice k's dry note-60 render, 16 blocks.
@@ -718,6 +946,24 @@ int main() {
         }
         check(reachable, "every fixed velocity 1..127 renders exactly its named strike");
         check(distinct, "adjacent fixed velocities strike differently");
+
+        // Measure excitation before pickup coloration and gain calibration.
+        bool increasing = true, bypass = true;
+        for (int setting : {0, 0x40000000, 0x7fffffff}) {
+            params[Sensitivity] = setting;
+            opxy::i32 previous = 0;
+            for (unsigned k = 1; k <= 127; ++k) {
+                params[0] = velocity_word(VEL_AUTO);
+                run(voice, params, p60, 1, nullptr, nullptr, k);
+                increasing &= voice.mode_env[0] > previous;
+                previous = voice.mode_env[0];
+                params[0] = velocity_word(k);
+                run(voice, params, p60, 16, probe, nullptr, 128 - k);
+                bypass &= same_samples(probe, ref_strike[k], 16);
+            }
+        }
+        check(increasing, "Auto excitation rises for every velocity 1..127 at Sensitivity 0, 50 and 100");
+        check(bypass, "all fixed strikes match Auto at Sensitivity 50 regardless of Sensitivity");
     }
 
     // 19. Knob words quantize on the native 128-choice bins: the knob reads
@@ -774,7 +1020,7 @@ int main() {
         bool held_steady = true;
         for (unsigned i = 16 * opxy::block_frames; i < 64 * opxy::block_frames; ++i)
             held_steady = held_steady && smoved[i] == sheld[i];
-        check(held_steady, "a held note ignores every knob move until its next strike");
+        check(held_steady, "a held note ignores every Velocity move until its next strike");
     }
 
     // 21. The next strike adopts the knob: a different fixed choice, then a
@@ -907,6 +1153,12 @@ int main() {
         check(exact && !same_samples(direct + n, delayed + n, 1),
               "unsigned bends change the audio and advance all five live modes exactly");
     }
+
+    held_controls();
+    strike_controls();
+    control_response();
+    aged_tuning();
+    control_extremes();
 
     return failures == 0 ? 0 : 1;
 }

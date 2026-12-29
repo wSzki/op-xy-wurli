@@ -17,7 +17,7 @@
     "velocity.sensitivity": 0,
     "volume": 16384,
     "width": 0,
-    "params": [0, 0, 16747, 0, 0, 0, 0, 0]
+    "params": [0, 0, 16747, 0, 0, 0, 0, 32767]
   },
   "envelope": {
     "amp": {"attack": 128, "decay": 8192, "release": 32767, "sustain": 32767},

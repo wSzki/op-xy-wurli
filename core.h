@@ -30,12 +30,15 @@ struct Voice {
     opxy::u8  note_pending;        // 1 until render has seen the note's pitch
     opxy::u8  active;              // 1 from start() until destroy()
     opxy::u8  vel_raw;             // strike velocity 1..127 from the note hook; 127 = ff
-    opxy::u8  _pad[3];
+    opxy::i32 bark;                // drive at the end of the previous block
     opxy::i32 onset_w_q31;         // onset shape blend weight (1 - v), Q31; 0 = ff cos, full = cos^2
     opxy::i32 drag_k_q31;          // mode-0 air-drag coefficient for this strike, Q31
     opxy::i32 out_gain_q31;        // interpolated post-pickup gain for this strike, Q31
     opxy::u32 onset_len_v;         // strike-dependent ramp length, samples
     opxy::u32 onset_inc_v;         // strike-dependent ramp phase increment
+    opxy::i32 detune;              // Q30 including per-key Age offset
+    opxy::i32 upper_ratio[4];      // Q24 including Stretch, modes 1..4
+    opxy::i32 pickup_beta;         // Q30 pickup network pole
 };
 
 // Per-note data is compile-time constant (wurli_tables.h), so nothing is shared

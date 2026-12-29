@@ -2,6 +2,9 @@
 
 ## 2026-12-29
 
+- Press any encoder for Bark, Bell, Noise and Decay. Hold Shift on either page for touch, voicing and reed adjustments.
+- Turn Decay right for a longer ring. Curve is now Sensitivity (Vel Sens). Turn it right for a louder strike in Auto. Fixed velocities bypass it.
+- The default sound and matching factory presets use Decay 100 and Sensitivity 50 for the original response. Set Decay to 100 on four-control native saves. For [earlier 16-control saves](README.md#presets-and-compatibility), subtract each old Decay and Curve value from 100. The `sensitivity` ID replaces `curve`.
 - Optimized pitch bends and sustained notes without shortening the decay. The engine skips overtones only at exactly zero amplitude. Host comparisons matched the previous audio sample for sample across all 127 velocities.
 - Added Dry, Tremolo and Cabinet to the native preset browser with Velocity set to Auto.
 - Replaced the reed outlines with a 64-key Wurlitzer 200A. A silver panel above the keys holds four knobs and two front-facing speaker grilles, leaving the rolled hood clear. The local native SDK shows which keys you hold. This display change does not affect the sound.

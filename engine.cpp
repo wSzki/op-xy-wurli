@@ -31,6 +31,18 @@ const unsigned MODE_COUNT = 5;         // modes 6-7 dropped: -63/-66 dB, pre-app
 const opxy::u32 NOISE_LEN = 662u;      // round(0.015 s * 44100)
 const opxy::u32 NOISE_FADE = 16u;      // quadratic fade-in samples
 
+// Schema 1: the first eight words are the two engine pages. The SDK unpacks
+// the Shift row after them; its exact midpoint (step 50) is 0x40000000.
+enum Control {
+    Velocity, Depth, Rate, Speaker, Bark, Bell, Noise, Decay,
+    Sensitivity, Hammer, AttackTime, Balance, Age, Stretch, Drag, Pickup
+};
+const opxy::i32 CENTER = 0x40000000;
+
+inline float bipolar(opxy::i32 word) {
+    return (float)(word - CENTER) * (1.0f / 1073741824.0f);
+}
+
 // A pickup or speaker difference can span three Q31 terms. Its raw product
 // with a coefficient need not fit even in 64 bits. Split off whole units
 // before multiplying; only the fractional product needs Q31 truncation.
@@ -71,12 +83,12 @@ inline opxy::u32 pitch_product(opxy::u32 word, opxy::i32 factor) {
 }
 
 // Keep both fixed-point truncations: Q30 reed detune, then each Q24 mode ratio.
-inline void mode_increments(const tabs::NoteData& nd, opxy::u32 word,
+inline void mode_increments(const Voice& voice, opxy::u32 word,
                             opxy::u32 (&inc)[MODE_COUNT]) {
-    const opxy::u32 detuned = pitch_product<30>(word, nd.detune);
+    const opxy::u32 detuned = pitch_product<30>(word, voice.detune);
     inc[0] = detuned;  // The fundamental's Q24 ratio is exactly 1.
     for (unsigned k = 1; k < MODE_COUNT; ++k)
-        inc[k] = pitch_product<24>(detuned, (opxy::i32)nd.ratios_q24[k]);
+        inc[k] = pitch_product<24>(detuned, voice.upper_ratio[k - 1]);
 }
 
 // Reset every sound field; storage also begins zeroed but initialize() owns it.
@@ -87,6 +99,7 @@ inline void clear_voice(Voice& voice) {
     }
     voice.onset_count = 0u;
     voice.onset_phase = 0u;
+    voice.bark = 0;
     voice.pickup_w = 0;
     voice.pickup_s_prev = 0;
     voice.pickup_m_prev = 0x40000000;   // m = 1.0 in Q30
@@ -108,7 +121,7 @@ inline void clear_voice(Voice& voice) {
 // start() has no pitch argument; later bends change phase, not this strike.
 // strike is latched by render at this onset: Auto keeps the note hook's
 // velocity (voice.vel_raw stays untouched), 1..127 fix the strike amount.
-inline void note_on(Voice& voice, opxy::u32 pitch0, opxy::u8 strike) {
+inline void note_on(Voice& voice, opxy::u32 pitch0, opxy::Parameters p, unsigned choice) {
     const double f0 = (double)pitch0 * (44100.0 / 4294967296.0);
     int midi = (int)(69.0 + 12.0 * math::log2_pos((float)(f0 / 440.0)) + 0.5);
     if (midi < 33) midi = 33;
@@ -117,11 +130,29 @@ inline void note_on(Voice& voice, opxy::u32 pitch0, opxy::u8 strike) {
     clear_voice(voice);
     voice.midi = (opxy::u8)midi;
 
+    // Age gives each reed a repeatable pitch offset (at most 14 cents).
+    // Bends and glides reuse the struck reed's tuning, not a new random draw.
+    const opxy::i32 spread = (opxy::i32)((opxy::u32)midi * 2654435761u) >> 8;
+    voice.detune = nd.detune + opxy::q31::multiply(spread, p[Age]);
+    for (unsigned k = 1; k < MODE_COUNT; ++k) {
+        const opxy::i32 ratio = (opxy::i32)nd.ratios_q24[k];
+        voice.upper_ratio[k - 1] = ratio +
+            opxy::q31::multiply(ratio >> 3, p[Stretch] - CENTER);
+    }
+
     // The latched strike velocity (Auto = the note hook's velocity, 127 = ff
     // when the SDK provides no hook call). openwurli velocity_scurve
     // (k = 1.5), normalized to 0..1, then raised to the reed's velocity
     // exponent (tables.rs bell).
-    const float v = (float)strike / 127.0f;
+    const unsigned strike = choice ? choice : voice.vel_raw;
+    float v = (float)strike / 127.0f;
+    double strike_level = strike;
+    if (!choice && p[Sensitivity] != CENTER) {
+        // Higher sensitivity gives more excitation at the same touch.
+        // Keep the continuous velocity between MIDI steps.
+        v += 0.75f * bipolar(p[Sensitivity]) * v * (1.0f - v);
+        strike_level = (double)v * 127.0;
+    }
     const float e = 1.5f * (v - 0.5f);
     const float s = e >= 0.0f ? 1.0f / (1.0f + math::exp_neg(e))
                               : 1.0f / (1.0f + math::exp_pos(-e));
@@ -135,11 +166,12 @@ inline void note_on(Voice& voice, opxy::u32 pitch0, opxy::u8 strike) {
     // normalized filter is 1.0 at mode 0; at velocity 127 it reconstructs the
     // previous ff dwell (to float rounding) on the now dwell-free table.
     float t_dwell = (0.75f + 0.25f * (1.0f - v)) / (float)f0;
+    if (p[Hammer] != CENTER) t_dwell *= 1.0f - 0.5f * bipolar(p[Hammer]);
     if (t_dwell < 0.0003f) t_dwell = 0.0003f;
     if (t_dwell > 0.020f) t_dwell = 0.020f;
     float a[MODE_COUNT];
     for (unsigned k = 0; k < MODE_COUNT; ++k) {
-        const double r = (double)nd.ratios_q24[k] / 16777216.0;
+        const double r = k ? (double)voice.upper_ratio[k - 1] / 16777216.0 : 1.0;
         const double x = f0 * r * t_dwell;
         a[k] = math::exp_neg((float)(x * x / 128.0));
     }
@@ -149,9 +181,21 @@ inline void note_on(Voice& voice, opxy::u32 pitch0, opxy::u8 strike) {
     // vel_scale; even ticks decay by decay^2.
     for (unsigned k = 0; k < MODE_COUNT; ++k)
         voice.mode_env[k] = (opxy::i32)((double)nd.amps[k] * a[k] * vel_scale + 0.5);
+    if (p[Bell] || p[Hammer] != CENTER || p[Stretch] != CENTER) {
+        // Boost only the upper modes. Reserve enough room for their worst
+        // simultaneous peak without saturating each oscillator sum.
+        opxy::i32 room = 0x7fffffff;
+        for (unsigned k = 1; k < MODE_COUNT; ++k) {
+            const opxy::i32 extra = opxy::q31::multiply(voice.mode_env[k], p[Bell]);
+            voice.mode_env[k] += 7 * extra;
+            room -= voice.mode_env[k];
+        }
+        if (voice.mode_env[0] > room) voice.mode_env[0] = room;
+    }
 
     // Attack noise scales quadratically with the strike (0.025 at ff).
     voice.noise_env = (opxy::i32)(nd.noise_amp * (double)v * v + 0.5);
+    voice.noise_env += opxy::q31::multiply(voice.noise_env, p[Noise]);
     voice.noise_remaining = NOISE_LEN;
     voice.rng = (opxy::u32)midi * 2654435761u;
 
@@ -159,6 +203,10 @@ inline void note_on(Voice& voice, opxy::u32 pitch0, opxy::u8 strike) {
     // cos^2 as the strike softens (blend weight 1 - v).
     float ol = (1.0f + (1.0f - v)) / (float)f0;
     if (ol < 0.002f) ol = 0.002f;
+    if (p[AttackTime] != CENTER) {
+        const float shape = bipolar(p[AttackTime]);
+        ol *= 1.0f + (shape < 0 ? 0.75f : 3.0f) * shape;
+    }
     // At pitch word 1 even an ff period is 2^32 samples. A half-cycle
     // of onset phase can last at most 2^31 samples at one phase bit/sample.
     float samples = ol * 44100.0f;
@@ -169,16 +217,24 @@ inline void note_on(Voice& voice, opxy::u32 pitch0, opxy::u8 strike) {
     voice.onset_w_q31 = w > 2147483647.0 ? 2147483647 : (opxy::i32)w;
 
     // The generator calibrates knot i at (i+1)/16 of a full strike.
-    const unsigned vel16 = 16u * strike;
-    if (vel16 <= 127u) {
+    const double vel16 = 16.0 * strike_level;
+    if (vel16 <= 127.0) {
         voice.out_gain_q31 = nd.out_scale_v[0];
-    } else if (strike == 127u) {
+    } else if (strike_level >= 127.0) {
         voice.out_gain_q31 = nd.out_scale_v[15];
     } else {
-        const double pos = (double)(vel16 - 127u) / 127.0;
+        const double pos = (vel16 - 127.0) / 127.0;
         const unsigned gi = (unsigned)pos;
         const double g0 = nd.out_scale_v[gi];
         voice.out_gain_q31 = (opxy::i32)(g0 + (pos - gi) * (nd.out_scale_v[gi + 1] - g0) + 0.5);
+    }
+    // Tilt the register by attenuating the opposite end, never boosting
+    // a reed beyond its calibrated output gain.
+    if (p[Balance] != CENTER) {
+        const int offset = midi - 64;
+        const opxy::i32 tilt = (p[Balance] - CENTER) >> 5;
+        if (tilt * offset < 0)
+            voice.out_gain_q31 += opxy::q31::multiply(voice.out_gain_q31, tilt * offset);
     }
 
     // Mode-0 air drag for this strike: drag_c is nepers/s per unit amplitude,
@@ -187,9 +243,13 @@ inline void note_on(Voice& voice, opxy::u32 pitch0, opxy::u8 strike) {
     // the render loop applies the coefficient to; no extra factor belongs here.
     const double dk = nd.drag_c / 44100.0;
     voice.drag_k_q31 = (opxy::i32)(dk * 2147483648.0 + 0.5);
+    voice.drag_k_q31 += opxy::q31::multiply(voice.drag_k_q31 * 2, p[Drag] - CENTER);
 
+    // Pickup changes electrical loading, not the amplitude of the strike.
+    // A closer pickup raises the corner frequency, favoring upper harmonics.
+    voice.pickup_beta = tabs::BETA_Q30 + opxy::q31::multiply(tabs::BETA_Q30 / 2, p[Pickup] - CENTER);
     voice.net_r = (opxy::i32)(2147483648.0 * 1073741824.0
-                              / (double)(1073741824 + tabs::BETA_Q30));
+                              / (double)(1073741824 + voice.pickup_beta));
 }
 
 }  // namespace
@@ -221,7 +281,7 @@ inline void destroy(Voice& voice, Shared&, opxy::u32) {
 }
 
 namespace {
-template<bool Attack, bool FundamentalOnly>
+template<bool Attack, bool FundamentalOnly, bool Driven>
 inline void render_samples(Voice& voice, opxy::Output output, opxy::Parameters parameters,
                            opxy::Pitch pitch, unsigned first) {
     const tabs::NoteData& nd = tabs::NOTE_DATA[voice.midi - 33u];
@@ -230,7 +290,7 @@ inline void render_samples(Voice& voice, opxy::Output output, opxy::Parameters p
     // ── per-block setup (float allowed here) ──────────────────────────────
     opxy::u32 last_pitch = pitch[first];
     opxy::u32 inc[MODE_COUNT];
-    mode_increments(nd, last_pitch, inc);
+    mode_increments(voice, last_pitch, inc);
 
     // An exactly zero envelope stays zero until the next strike. Skip only
     // the silent suffix; advance its phases once per run of identical pitch.
@@ -243,13 +303,29 @@ inline void render_samples(Voice& voice, opxy::Output output, opxy::Parameters p
         run_start = end;
     };
 
-    const opxy::i32 trem_depth = parameters[1];
+    // Ramp Bark over one block on a held note, never through the initial
+    // attack. The unmodified pickup path needs no ramp or extra multiplies.
+    opxy::i32 bark = voice.bark;
+    const opxy::i32 step = (parameters[Bark] - bark) / (int)opxy::block_frames;
+    const opxy::i32 beta = voice.pickup_beta;
+    const opxy::i32* decay = nd.decay2;
+    opxy::i32 damped[MODE_COUNT];
+    // The native preset reader expands 32767 to 0x7fff0000, while the
+    // workbench can reach 0x7fffffff. Both must use the original reed.
+    constexpr opxy::i32 full_decay = 32767 << 16;
+    if (parameters[Decay] < full_decay) {
+        const opxy::i32 loss = opxy::q31::subtract(full_decay, parameters[Decay]) >> 10;
+        for (unsigned k = 0; k < modes; ++k)
+            damped[k] = opxy::q31::subtract(nd.decay2[k], opxy::q31::multiply(nd.decay2[k], loss));
+        decay = damped;
+    }
+    const opxy::i32 trem_depth = parameters[Depth];
     // Round (2^32 + 18 * Rate) / 44100 for a normalized Q31 Rate.
     // After adding half the denominator, divide both by 18: the discarded
     // 4/18 of a numerator unit cannot change the final integer quotient.
     const opxy::u32 trem_inc = trem_depth != 0
-        ? ((opxy::u32)parameters[2] + 238610519u) / 2450u : 0u;
-    const opxy::i32 speaker_p = parameters[3];
+        ? ((opxy::u32)parameters[Rate] + 238610519u) / 2450u : 0u;
+    const opxy::i32 speaker_p = parameters[Speaker];
 
     // No output pot: the signal leaves at unity through the per-note voicing
     // gain; loudness stays on the track's own level controls.
@@ -260,7 +336,7 @@ inline void render_samples(Voice& voice, opxy::Output output, opxy::Parameters p
         const opxy::u32 word = pitch[i];
         if (word != last_pitch) {
             advance_silent(i);
-            mode_increments(nd, word, inc);
+            mode_increments(voice, word, inc);
             last_pitch = word;
         }
         // Onset ramp: raised cosine, (1 - cos)/2 via the sine LUT quadrature;
@@ -289,7 +365,7 @@ inline void render_samples(Voice& voice, opxy::Output output, opxy::Parameters p
         // because the amplitudes are scaled so sum|amp| < 1.
         if ((voice.tick & 1u) == 0u) {
             for (unsigned k = 0; k < modes; ++k)
-                voice.mode_env[k] = opxy::q31::multiply(voice.mode_env[k], nd.decay2[k]);
+                voice.mode_env[k] = opxy::q31::multiply(voice.mode_env[k], decay[k]);
             // Mode-0 air drag (openwurli), half-rate like the decay: the
             // fundamental sheds energy at a rate quadratic in its amplitude.
             // Doubling the coefficient is only a first-order two-sample
@@ -341,9 +417,17 @@ inline void render_samples(Voice& voice, opxy::Output output, opxy::Parameters p
             --voice.noise_remaining;
         }
 
+        if (Driven) {
+            bark += step;
+            // Push the reed further into the nonlinear pickup law. Taper
+            // the extra swing to zero at either end of the physical table.
+            const opxy::i32 room = d < 0 ? 0x7fffffff + d : 0x7fffffff - d;
+            d = opxy::q31::add(d, opxy::q31::multiply(bark, opxy::q31::multiply(d, room)));
+        }
+
         // Electrostatic pickup. The source s is the law LUT value (Q31, scaled
         // by LAW_SCALE); W = (1 + sign*d)/2 in Q30 indexes the LUT directly.
-        const opxy::i32 sd = band < 0 ? -d : d;
+        const opxy::i32 sd = band < 0 ? opxy::q31::subtract(0, d) : d;
         const opxy::u32 W = (opxy::u32)(0x40000000 + opxy::q31::half(sd));
         const opxy::u32 idx = W >> 23;
         const opxy::i32 frac = (opxy::i32)((W & 0x7fffffu) << 8);
@@ -358,12 +442,12 @@ inline void render_samples(Voice& voice, opxy::Output output, opxy::Parameters p
         // product in Q30, hence a Q30 correction is added twice to reach r's
         // Q31; doubling the denominator instead would overflow.
         const opxy::i32 product_q30 = opxy::q31::multiply(
-            m_avg + tabs::BETA_Q30, voice.net_r);
+            m_avg + beta, voice.net_r);
         const opxy::i32 correction = opxy::q31::multiply(
             voice.net_r, 0x40000000 - product_q30);
         voice.net_r = voice.net_r + correction + correction;
         const opxy::i32 t1 = opxy::q31::multiply(voice.pickup_w,
-                                                 (m_avg - tabs::BETA_Q30) << 1);
+                                                 (m_avg - beta) << 1);
         voice.pickup_w = limit(scaled_delta(t1 - ds, voice.net_r));
         voice.pickup_s_prev = s;
         voice.pickup_m_prev = m;
@@ -394,6 +478,19 @@ inline void render_samples(Voice& voice, opxy::Output output, opxy::Parameters p
     }
     advance_silent(opxy::block_frames);
 }
+
+template<bool Driven>
+inline void render_block(Voice& voice, opxy::Output output, opxy::Parameters parameters,
+                         opxy::Pitch pitch, unsigned first) {
+    // A transition block still needs both sample-accurate end checks.
+    if (voice.onset_count < voice.onset_len_v || voice.noise_remaining != 0u)
+        render_samples<true, false, Driven>(voice, output, parameters, pitch, first);
+    else if (voice.mode_env[1] == 0 && voice.mode_env[2] == 0 &&
+             voice.mode_env[3] == 0 && voice.mode_env[4] == 0)
+        render_samples<false, true, Driven>(voice, output, parameters, pitch, first);
+    else
+        render_samples<false, false, Driven>(voice, output, parameters, pitch, first);
+}
 }  // namespace
 
 inline void render(Voice& voice, Shared&, opxy::u32, opxy::Output output,
@@ -412,19 +509,17 @@ inline void render(Voice& voice, Shared&, opxy::u32, opxy::Output output,
         // top 8 bits select the choice (0 = Auto keeps the note hook's
         // velocity; 1..127 fix the strike). vel_raw is not overwritten.
         const opxy::u32 choice =
-            static_cast<opxy::u32>(parameters[0] < 0 ? 0 : parameters[0]) >> 24;
-        note_on(voice, pitch[first],
-                choice == 0u ? voice.vel_raw : (opxy::u8)choice);
+            static_cast<opxy::u32>(parameters[Velocity] < 0 ? 0 : parameters[Velocity]) >> 24;
+        note_on(voice, pitch[first], parameters, choice);
+        voice.bark = parameters[Bark];
         voice.note_pending = 0u;
     }
 
-    // A transition block still needs both sample-accurate end checks.
-    if (voice.onset_count < voice.onset_len_v || voice.noise_remaining != 0u)
-        render_samples<true, false>(voice, output, parameters, pitch, first);
-    else if (voice.mode_env[1] == 0 && voice.mode_env[2] == 0 &&
-             voice.mode_env[3] == 0 && voice.mode_env[4] == 0)
-        render_samples<false, true>(voice, output, parameters, pitch, first);
-    else
-        render_samples<false, false>(voice, output, parameters, pitch, first);
+    if (parameters[Bark] || voice.bark) {
+        render_block<true>(voice, output, parameters, pitch, first);
+        voice.bark = parameters[Bark];
+    } else {
+        render_block<false>(voice, output, parameters, pitch, first);
+    }
 }
 }  // namespace wurli

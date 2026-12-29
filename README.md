@@ -12,28 +12,69 @@ onset ramp), an attack-noise burst through a note-tracked bandpass, the
 electrostatic pickup (a field-solved capacitance law per keyboard section,
 through the network's one-pole corner), tremolo, a fixed speaker stage, and
 per-note voicing. Strike velocity is latched once at each note's onset from
-the Velocity control: Auto (the default) keeps the SDK's optional note-hook
-velocity (1..127; 127 = fortissimo when the SDK provides no hook), and choices
-1..127 fix the raw strike amount for every note. Either way it drives
-openwurli's strike model — sigmoid^register-exponent reed excitation, longer
-dwell at soft strikes (fewer high modes), a longer softer onset ramp
-(cos -> cos^2), quadratic attack noise, mode-0 air drag and a velocity-aware
-post-pickup gain curve — so velocity shapes the timbre, not only the level.
+the Velocity control. Auto (the default) applies Sensitivity to the SDK's
+note-hook velocity (1..127, or 127 without the hook). Choices 1..127 set a
+fixed strike for every note. Both modes use openwurli's strike model.
+It combines sigmoid^register-exponent reed excitation, longer dwell at soft
+strikes (fewer high modes), a longer, softer onset ramp (cos -> cos^2),
+quadratic attack noise, mode-0 air drag and a velocity-aware post-pickup
+gain curve. Velocity shapes the timbre, not only the level.
 
 The first nonzero pitch sample selects the reed for the note. Pitch bends and
 glides retune all five modes sample by sample without switching reeds or
 restriking the hammer.
 
-Controls:
+## Controls
 
-- **Velocity** — Auto (default: the incoming note's velocity, ff without the
-  hook) or a fixed strike amount 1..127, captured once per note. It shapes
-  the strike, not the output level. Use the track to adjust loudness.
-- **Depth** — tremolo modulation depth.
-- **Rate** — tremolo rate, 1-10 Hz.
-- **Speaker** — blends the filtered speaker path (150 Hz HPF / 4500 Hz LPF
-  one-poles) over the dry signal. The filters keep running at zero mix, so
-  turning up Speaker on a held note brings in its current sound.
+Press any encoder to switch pages. Hold Shift to edit the row under that
+page. You can switch pages while holding Shift.
+
+| Page | Encoder | Control | Default | What turning clockwise does |
+|---|---|---|---|---|
+| 1 | 1 | Velocity | Auto | Switches from incoming velocity to a fixed strike, from 1 (soft) to 127 (hard). Use track volume for loudness. |
+| 1 | 2 | Depth | 50% | Makes the tremolo deeper. |
+| 1 | 3 | Rate | 5.6 Hz (0.5111) | Speeds up the tremolo from 1 to 10 Hz. |
+| 1 | 4 | Speaker | 0 | Blends more of the filtered speaker sound into the dry signal, even on held notes. |
+| 2 | 1 | Bark | 0 | Drives the reed harder into the nonlinear pickup response. Changes on held notes ramp over one audio block. |
+| 2 | 2 | Bell | 0 | Brings out the four upper reed modes for a more bell-like strike. |
+| 2 | 3 | Noise | 0 | Raises the 15 ms hammer noise to twice its original amplitude at maximum. Soft strikes still produce less noise. |
+| 2 | 4 | Decay | 100 | Lets the reed ring longer, even on held notes. Zero gives the shortest ring. At 100 there is no extra damping. |
+| Shift + 1 | 1 | Sensitivity (Vel Sens) | 50 | Gives a louder strike with the same touch in Auto. At 50 the incoming velocity passes through unchanged. Fixed velocities bypass this control. |
+| Shift + 1 | 2 | Hammer | 50 | Shortens hammer contact for a harder strike. |
+| Shift + 1 | 3 | Attack | 50 | Lengthens the reed's rise from a quarter to four times its normal duration without stretching the noise burst. |
+| Shift + 1 | 4 | Balance | 50 | Shifts the balance from bass to treble by reducing the opposite end of the keyboard. |
+| Shift + 2 | 1 | Age | 0 | Increases the tuning variation between keys. Each key keeps a repeatable offset. |
+| Shift + 2 | 2 | Stretch | 50 | Raises the pitch of the upper resonances without moving the fundamental. |
+| Shift + 2 | 3 | Drag | 50 | Makes the fundamental lose energy faster, especially on hard strikes. |
+| Shift + 2 | 4 | Pickup | 50 | Raises the pickup circuit's cutoff frequency to emphasize upper harmonics relative to the fundamental. |
+
+**Original sound:** the default keeps the original four page 1 settings.
+Page 2 adds no extra pickup drive, overtones, hammer noise or damping.
+Age adds no detuning. At 50 the other Shift controls preserve the original
+touch, timing, voicing and reed response. Dry, Tremolo and Cabinet use
+these same page 2 and Shift settings.
+
+The speaker filters (150 Hz high-pass and 4500 Hz low-pass) keep running
+at zero mix. Decay does not change the track's release envelope.
+Shift controls apply at the next strike. A held note keeps its own settings.
+
+The eight regular controls accept LFO modulation. Bell, Noise and Velocity
+sample the value when the note first gets pitch. Shift controls accept step
+locks but not LFOs or slides. Shift now edits those controls instead of
+fine-tuning the regular ones. When opening older projects, reselect any
+engine LFO destinations: the OP-XY now addresses eight slots instead of four.
+
+## Presets and compatibility
+
+- **Four-control native saves:** set Decay to 100 to restore the original
+  ring. These saves store zero in slot 8, now the shortest Decay setting.
+  The SDK supplies the Shift defaults if the row is absent.
+- **Earlier 16-control saves:** reverse only Decay and Curve.
+  Use `100 − old Decay` for Decay and `100 − old Curve` for Sensitivity
+  (Vel Sens). The slots have not moved. In workbench patch JSON, replace
+  the `curve` ID with `sensitivity`.
+- **Four-control workbench patch JSON:** copy the four settings by hand
+  into a fresh default sound, then save a new patch.
 
 The engine’s output gain stays at unity. The SDK applies +6 dB after
 rendering on the native path only. The workbench preview omits this boost.
@@ -51,6 +92,8 @@ preset or turn Velocity fully left when opening a project saved with Volume.
 In emu-xy, launch with `--usb-midi` and send notes to `OP-XY (emu)`.
 The direct MIDI input turns notes into key presses and discards strike velocity.
 
+## Display
+
 The monochrome Wurlitzer 200A has a smooth rolled hood and a tilted silver
 panel above the keys. Four knobs sit in one row between two front-facing
 speaker grilles. The piano swivels gently unless you enable reduced motion.
@@ -62,6 +105,8 @@ browser preview supply no per-pitch data, so no keys move or change shade.
 [Slow Magic’s Roads](https://github.com/slowmagic222/slowp1/tree/claude/project-thread-m52igw/roads)
 inspired the original Wurli illustration. Wurli copies no code, assets or
 samples from Roads.
+
+## Physical model
 
 All per-sample audio math is Q31 fixed point; per-note coefficients are
 generated by `tools/gen_tables.py` into `wurli_tables.h`. What was dropped
