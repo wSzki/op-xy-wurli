@@ -17,11 +17,8 @@ struct Voice {
     opxy::i32 pickup_s_prev;       // previous source sample, Q31
     opxy::i32 pickup_m_prev;       // previous node capacitance, Q30
     opxy::i32 net_r;               // 1/(m_avg + beta) Newton state, Q31
-    opxy::i32 noise_x1, noise_x2;  // attack-noise biquad input history
-    opxy::i32 noise_y1, noise_y2;  // attack-noise biquad output history
     opxy::i32 noise_env;           // burst amplitude incl. decay, Q31
     opxy::u32 noise_remaining;     // burst samples left (includes fade-in)
-    opxy::u32 rng;                 // LCG state for the burst
     opxy::u32 trem_phase;          // tremolo LFO phase (runs freely across notes)
     opxy::i32 speaker_hpf;         // speaker lowpass state (HPF is x - state)
     opxy::i32 speaker_lpf;         // speaker lowpass output

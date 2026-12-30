@@ -1,7 +1,5 @@
-#include "core.h"
-#include "engine_math.h"
-#include "wurli_tables.h"
-#include <opxy/math/Q31.hpp>
+#include "strike.h"
+#include "strike_tables.h"
 
 // wurli — a reduced fixed-point port of openwurli's Wurlitzer 200A physical
 // model (hal0zer0/openwurli, GPL-3.0) for the open-xy SDK. Strike velocity
@@ -26,22 +24,6 @@
 
 namespace wurli {
 namespace {
-
-const unsigned MODE_COUNT = 5;         // modes 6-7 dropped: -63/-66 dB, pre-approved
-const opxy::u32 NOISE_LEN = 662u;      // round(0.015 s * 44100)
-const opxy::u32 NOISE_FADE = 16u;      // quadratic fade-in samples
-
-// Schema 1: the first eight words are the two engine pages. The SDK unpacks
-// the Shift row after them; its exact midpoint (step 50) is 0x40000000.
-enum Control {
-    Velocity, Depth, Rate, Speaker, Bark, Bell, Noise, Decay,
-    Sensitivity, Hammer, AttackTime, Balance, Age, Stretch, Drag, Pickup
-};
-const opxy::i32 CENTER = 0x40000000;
-
-inline float bipolar(opxy::i32 word) {
-    return (float)(word - CENTER) * (1.0f / 1073741824.0f);
-}
 
 // A pickup or speaker difference can span three Q31 terms. Its raw product
 // with a coefficient need not fit even in 64 bits. Split off whole units
@@ -104,17 +86,23 @@ inline void clear_voice(Voice& voice) {
     voice.pickup_s_prev = 0;
     voice.pickup_m_prev = 0x40000000;   // m = 1.0 in Q30
     voice.net_r = 0;
-    voice.noise_x1 = 0;
-    voice.noise_x2 = 0;
-    voice.noise_y1 = 0;
-    voice.noise_y2 = 0;
     voice.noise_env = 0;
     voice.noise_remaining = 0u;
-    voice.rng = 0u;
     voice.speaker_hpf = 0;
     voice.speaker_lpf = 0;
     voice.midi = 0u;
     voice.tick = 0u;
+}
+
+// Never round a detuned or gliding onset to a tabulated key.
+inline unsigned grid_index(opxy::u32 word) {
+    unsigned lo = 0, hi = 64;
+    while (lo < hi) {
+        const unsigned mid = (lo + hi) / 2;
+        if (tabs::PITCH[mid] < word) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < 64 && tabs::PITCH[lo] == word ? lo : 64;
 }
 
 // The first nonzero pitch word selects the reed and starts the hammer once.
@@ -122,10 +110,20 @@ inline void clear_voice(Voice& voice) {
 // strike is latched by render at this onset: Auto keeps the note hook's
 // velocity (voice.vel_raw stays untouched), 1..127 fix the strike amount.
 inline void note_on(Voice& voice, opxy::u32 pitch0, opxy::Parameters p, unsigned choice) {
-    const double f0 = (double)pitch0 * (44100.0 / 4294967296.0);
-    int midi = (int)(69.0 + 12.0 * math::log2_pos((float)(f0 / 440.0)) + 0.5);
-    if (midi < 33) midi = 33;
-    if (midi > 96) midi = 96;
+    const unsigned strike = choice ? choice : voice.vel_raw;
+    const unsigned index = grid_index(pitch0);
+    const bool cached = index < 64 && strike != 0 && (choice || p[Sensitivity] == CENTER)
+        && p[Hammer] == CENTER && p[Stretch] == CENTER && p[AttackTime] == CENTER;
+    int midi = 33 + index;
+    double f0 = 0;
+    if (!cached) {
+        f0 = (double)pitch0 * (44100.0 / 4294967296.0);
+        if (index == 64) {
+            midi = (int)(69.0 + 12.0 * math::log2_pos((float)(f0 / 440.0)) + 0.5);
+            if (midi < 33) midi = 33;
+            if (midi > 96) midi = 96;
+        }
+    }
     const tabs::NoteData& nd = tabs::NOTE_DATA[midi - 33];
     clear_voice(voice);
     voice.midi = (opxy::u8)midi;
@@ -140,47 +138,17 @@ inline void note_on(Voice& voice, opxy::u32 pitch0, opxy::Parameters p, unsigned
             opxy::q31::multiply(ratio >> 3, p[Stretch] - CENTER);
     }
 
-    // The latched strike velocity (Auto = the note hook's velocity, 127 = ff
-    // when the SDK provides no hook call). openwurli velocity_scurve
-    // (k = 1.5), normalized to 0..1, then raised to the reed's velocity
-    // exponent (tables.rs bell).
-    const unsigned strike = choice ? choice : voice.vel_raw;
-    float v = (float)strike / 127.0f;
-    double strike_level = strike;
-    if (!choice && p[Sensitivity] != CENTER) {
-        // Higher sensitivity gives more excitation at the same touch.
-        // Keep the continuous velocity between MIDI steps.
-        v += 0.75f * bipolar(p[Sensitivity]) * v * (1.0f - v);
-        strike_level = (double)v * 127.0;
+    if (cached) {
+        const tabs::Strike& s = tabs::STRIKES[index][strike - 1];
+        for (unsigned k = 0; k < MODE_COUNT; ++k) voice.mode_env[k] = s.env[k];
+        voice.noise_env = s.noise;
+        voice.onset_len_v = s.len;
+        voice.onset_inc_v = s.inc;
+        voice.onset_w_q31 = s.weight;
+        voice.out_gain_q31 = s.gain;
+    } else {
+        excite(voice, nd, f0, p, choice);
     }
-    const float e = 1.5f * (v - 0.5f);
-    const float s = e >= 0.0f ? 1.0f / (1.0f + math::exp_neg(e))
-                              : 1.0f / (1.0f + math::exp_pos(-e));
-    const float s0 = 1.0f / (1.0f + math::exp_pos(0.75f));
-    const float s1 = 1.0f / (1.0f + math::exp_neg(0.75f));
-    const float scurve = (s - s0) / (s1 - s0);
-    const float vel_scale = math::f_pow(scurve, (float)nd.vel_exp);
-
-    // Dwell (hammer.rs): ff holds the reed 0.75 cycles of the fundamental,
-    // pp a full cycle; the longer contact filters out more high modes. The
-    // normalized filter is 1.0 at mode 0; at velocity 127 it reconstructs the
-    // previous ff dwell (to float rounding) on the now dwell-free table.
-    float t_dwell = (0.75f + 0.25f * (1.0f - v)) / (float)f0;
-    if (p[Hammer] != CENTER) t_dwell *= 1.0f - 0.5f * bipolar(p[Hammer]);
-    if (t_dwell < 0.0003f) t_dwell = 0.0003f;
-    if (t_dwell > 0.020f) t_dwell = 0.020f;
-    float a[MODE_COUNT];
-    for (unsigned k = 0; k < MODE_COUNT; ++k) {
-        const double r = k ? (double)voice.upper_ratio[k - 1] / 16777216.0 : 1.0;
-        const double x = f0 * r * t_dwell;
-        a[k] = math::exp_neg((float)(x * x / 128.0));
-    }
-    for (unsigned k = MODE_COUNT; k > 0; --k)
-        a[k - 1] /= a[0];
-    // The envelope chain carries the amplitude: E_k(0) = amps[k] * dwell_k *
-    // vel_scale; even ticks decay by decay^2.
-    for (unsigned k = 0; k < MODE_COUNT; ++k)
-        voice.mode_env[k] = (opxy::i32)((double)nd.amps[k] * a[k] * vel_scale + 0.5);
     if (p[Bell] || p[Hammer] != CENTER || p[Stretch] != CENTER) {
         // Boost only the upper modes. Reserve enough room for their worst
         // simultaneous peak without saturating each oscillator sum.
@@ -193,41 +161,9 @@ inline void note_on(Voice& voice, opxy::u32 pitch0, opxy::Parameters p, unsigned
         if (voice.mode_env[0] > room) voice.mode_env[0] = room;
     }
 
-    // Attack noise scales quadratically with the strike (0.025 at ff).
-    voice.noise_env = (opxy::i32)(nd.noise_amp * (double)v * v + 0.5);
     voice.noise_env += opxy::q31::multiply(voice.noise_env, p[Noise]);
     voice.noise_remaining = NOISE_LEN;
-    voice.rng = (opxy::u32)midi * 2654435761u;
 
-    // Onset ramp: 1 period at ff, up to 2 at pp (2 ms floor), shaped cos ->
-    // cos^2 as the strike softens (blend weight 1 - v).
-    float ol = (1.0f + (1.0f - v)) / (float)f0;
-    if (ol < 0.002f) ol = 0.002f;
-    if (p[AttackTime] != CENTER) {
-        const float shape = bipolar(p[AttackTime]);
-        ol *= 1.0f + (shape < 0 ? 0.75f : 3.0f) * shape;
-    }
-    // At pitch word 1 even an ff period is 2^32 samples. A half-cycle
-    // of onset phase can last at most 2^31 samples at one phase bit/sample.
-    float samples = ol * 44100.0f;
-    if (samples > 2147483648.0f) samples = 2147483648.0f;
-    voice.onset_len_v = (opxy::u32)(samples + 0.5f);
-    voice.onset_inc_v = (opxy::u32)(2147483648.0 / (double)voice.onset_len_v + 0.5);
-    const double w = (1.0 - (double)v) * 2147483648.0 + 0.5;
-    voice.onset_w_q31 = w > 2147483647.0 ? 2147483647 : (opxy::i32)w;
-
-    // The generator calibrates knot i at (i+1)/16 of a full strike.
-    const double vel16 = 16.0 * strike_level;
-    if (vel16 <= 127.0) {
-        voice.out_gain_q31 = nd.out_scale_v[0];
-    } else if (strike_level >= 127.0) {
-        voice.out_gain_q31 = nd.out_scale_v[15];
-    } else {
-        const double pos = (vel16 - 127.0) / 127.0;
-        const unsigned gi = (unsigned)pos;
-        const double g0 = nd.out_scale_v[gi];
-        voice.out_gain_q31 = (opxy::i32)(g0 + (pos - gi) * (nd.out_scale_v[gi + 1] - g0) + 0.5);
-    }
     // Tilt the register by attenuating the opposite end, never boosting
     // a reed beyond its calibrated output gain.
     if (p[Balance] != CENTER) {
@@ -393,24 +329,13 @@ inline void render_samples(Voice& voice, opxy::Output output, opxy::Parameters p
         // Q31 maximum is just below unity. Keep this multiply in sustain too.
         d = opxy::q31::multiply(d, onset);
 
-        // Attack-noise burst: LCG noise through a bandpass biquad. Coefficients
-        // are stored halved (a1 reaches ~1.96); the output is doubled back.
+        // The filtered noise is seeded by reed alone. Its amplitude, fade
+        // and decay stay per voice and retain the original Q31 rounding.
         if (Attack && voice.noise_remaining != 0u) {
             const opxy::u32 pos = NOISE_LEN - voice.noise_remaining;
             const opxy::i32 fade = pos < NOISE_FADE
                 ? (opxy::i32)((pos * pos) << 23) : 0x7fffffff;
-            voice.rng = voice.rng * 1664525u + 1013904223u;
-            const opxy::i32 nz = (opxy::i32)voice.rng;
-            opxy::i32 y = opxy::q31::add(
-                opxy::q31::add(opxy::q31::multiply(nd.noise_b[0], nz),
-                               opxy::q31::multiply(nd.noise_b[1], voice.noise_x2)),
-                opxy::q31::add(opxy::q31::multiply(nd.noise_b[2], voice.noise_y1),
-                               opxy::q31::multiply(nd.noise_b[3], voice.noise_y2)));
-            y = opxy::q31::add(y, y);
-            voice.noise_x2 = voice.noise_x1;
-            voice.noise_x1 = nz;
-            voice.noise_y2 = voice.noise_y1;
-            voice.noise_y1 = y;
+            const opxy::i32 y = tabs::ATTACK_NOISE[voice.midi - 33][pos];
             d = opxy::q31::add(d,
                 opxy::q31::multiply(y, opxy::q31::multiply(voice.noise_env, fade)));
             voice.noise_env = opxy::q31::multiply(voice.noise_env, nd.noise_decay);
