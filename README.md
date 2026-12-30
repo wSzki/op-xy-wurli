@@ -46,6 +46,16 @@ Use the track envelope for release and track volume for loudness.
 - **Earlier 16-control patches:** Set Decay to `100 − old Decay` and Vel Sens to `100 − old Curve`. In workbench JSON, rename `curve` to `sensitivity`.
 - **Projects with Volume on encoder 1:** Turn it fully left to restore Auto.
 
+## How strikes work
+
+The optimization keeps the same timbre, controls and presets. It precomputes the initial reed response for all 127 velocities at 64 exact OP-XY pitches (MIDI 33–96).
+Wurli uses these values when Hammer, Stretch and Attack are at 50. Auto also requires Vel Sens at 50.
+
+If any condition fails or the starting pitch falls between or outside those pitches, Wurli uses the continuous model at note onset.
+It never rounds the pitch to fit the table.
+Later bends change the pitch without striking the reed again.
+Both paths use the same prefiltered hammer noise per reed. Wurli still applies the noise level and envelope as you play.
+
 ## Build
 
 Use the trio fork of Open-XY for SDK 2.1 velocity and keyboard support.
@@ -60,6 +70,42 @@ python ../open-xy/sdk.py toolchain fetch
 python ../open-xy/sdk.py compile --machine . --out ../build/module
 ```
 
+## Regenerate the tables
+
+Normal builds use the checked-in headers. After changing the model, regenerate both headers in order from the repository root:
+
+```sh
+SDK=../open-xy
+python3 tools/gen_tables.py
+tmp=$(mktemp -d)
+c++ -std=c++17 -ffp-contract=off -I"$SDK/sdk/include" tools/gen_strikes.cpp -o "$tmp/gen_strikes" &&
+  "$tmp/gen_strikes" > "$tmp/strike_tables.h" &&
+  mv "$tmp/strike_tables.h" strike_tables.h
+```
+
+## Compare host audio
+
+Compile the same harness against the reference and current engines. Both runs use the current pitch grid and the same SDK.
+`cmp` exits silently with status 0 if the raw Q31 samples match byte for byte.
+
+```sh
+(
+  set -e
+  SDK=../open-xy
+  tmp=$(mktemp -d)
+  ref=b59e3515fb5dce33c5534b4e7db76768728090ee
+  git archive --prefix=reference/ "$ref" | tar -xf - -C "$tmp"
+  for version in reference current; do
+    root=.
+    if [ "$version" = reference ]; then root="$tmp/reference"; fi
+    c++ -I"$root" -I"$SDK/sdk/include" -std=c++17 -O3 -ffp-contract=off -DNDEBUG \
+      tools/compare_pcm.cpp -o "$tmp/$version-render"
+    "$tmp/$version-render" > "$tmp/$version.pcm"
+  done
+  cmp "$tmp/reference.pcm" "$tmp/current.pcm"
+)
+```
+
 ## Emulator
 
 In emu-xy, launch with `--usb-midi` and send notes to `OP-XY (emu)`.
@@ -68,7 +114,7 @@ Direct MIDI input discards velocity.
 Auto uses 127 without the velocity hook. Keys stay at rest in the browser.
 The workbench preview omits the native +6 dB boost.
 
-This build is for emulation. Hardware performance remains unverified.
+See [WORKLOG.md](WORKLOG.md) for host and emulator measurements. Neither establishes that the OP-XY hardware can meet audio deadlines.
 
 ## License
 

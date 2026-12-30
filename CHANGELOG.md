@@ -2,6 +2,7 @@
 
 ## 2026-12-30
 
+- Precompute the hammer noise and normal keyboard strikes to reduce CPU spikes on chords. Retain all eight voices and the full velocity range.
 - Use the trio SDK for strike velocity and animated keys. The sound, controls, presets and artwork are unchanged.
 
 ## 2026-12-29
