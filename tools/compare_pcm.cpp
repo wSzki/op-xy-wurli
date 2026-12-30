@@ -1,13 +1,20 @@
-// Build once per engine with -I<engine-root>, the same SDK includes and
-// -std=c++17 -O3 -ffp-contract=off. Redirect each run's raw Q31 stdout to
-// a file, check both exit codes, then compare the files with cmp.
+// Build once per engine with -I<engine-root> -I<candidate>, the same SDK
+// includes and -std=c++17 -O3 -ffp-contract=off. The engine root supplies
+// engine.cpp and strike_tables.h; -I<candidate> supplies the pitch fixture for
+// pre-table b59e351. Redirect each run's raw Q31 stdout to a file, check both
+// exit codes, then compare the files with cmp.
+// Hammer, Attack and Stretch are retired at 50: both engines receive 50 by
+// default. --legacy-words keeps the former arbitrary words (including zero)
+// for the candidate over the identical schedule; its stream must still match
+// the centered run.
 #include <engine.cpp>
-#include "../strike_tables.h"
+#include <strike_tables.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 namespace {
 using opxy::i32;
@@ -25,6 +32,11 @@ u32 pitch(double key) {
 }
 
 i32 fixed(unsigned velocity) { return i32((velocity << 24) | 0x800000u); }
+
+bool legacyWords = false;
+constexpr bool retired(unsigned slot) {
+    return slot == Hammer || slot == Attack || slot == Stretch;
+}
 
 unsigned long long frames = 0, nonzero = 0;
 unsigned notes = 0;
@@ -57,13 +69,14 @@ struct Player {
 };
 
 // Independent of the voice's internal counters: cover the longer of 662 noise
-// frames and two reed periods (2 ms floor), then at least 256 sustain frames.
-// Attack at its maximum can quadruple the ramp. Lengths depend only on input.
-u32 strike(const Patch& p, unsigned velocity, u32 word, unsigned prefix = 0) {
+// frames and two reed periods at centered Attack (2 ms floor), then at least
+// 256 sustain frames. Retired Attack words cannot extend the schedule.
+u32 strike(Patch p, unsigned velocity, u32 word, unsigned prefix = 0) {
+    if (!legacyWords) p[Hammer] = p[Attack] = p[Stretch] = mid;
     Player player;
     player.start(velocity);
     const double ramp = std::max(88.2, 8589934592.0 / word);
-    const unsigned attack = std::max(662u, unsigned(std::ceil(ramp * (p[Attack] > mid ? 4 : 1))));
+    const unsigned attack = std::max(662u, unsigned(std::ceil(ramp)));
     u32 words[N];
     std::fill_n(words, N, word);
     std::fill_n(words, prefix, 0u);
@@ -97,8 +110,8 @@ void sweep() {
             p[Sensitivity] = (v & 1) ? 0 : full; // Fixed must ignore it and the hook.
             check(strike(p, v % 127 + 1, center) == clean, "fixed and Auto disagree");
 
-            // Continuous Auto response, altered dwell and mode ratios together.
-            // Include single-LSB departures from the pitch grid and larger bends.
+            // Exercise continuous Auto response at off-grid pitches and, in
+            // the legacy run, the original words for the retired controls.
             const unsigned seed = key * 127 + v;
             const u32 detuned = seed % 4 == 0 ? center - 1 : seed % 4 == 1 ? center + 1
                                 : pitch(key + ((seed & 1) ? 0.43 : -0.37));
@@ -110,7 +123,8 @@ void sweep() {
             p[Bell] = full;
             p[Noise] = mid;
             p[Decay] = v & 8 ? full : 0x61000000;
-            p[Sensitivity] = seed & 4 ? full : 0;
+            const i32 sensitivity[] = {0, full, 0x31234567, 0x58abcdef};
+            p[Sensitivity] = sensitivity[(seed >> 2) & 3];
             p[Hammer] = seed & 8 ? 0 : full;
             p[Attack] = seed & 16 ? 0 : full;
             p[Balance] = seed & 32 ? mid / 2 : mid + mid / 2;
@@ -129,7 +143,9 @@ void controls() {
     for (unsigned slot = 0; slot < Slots; ++slot) {
         Patch p = normal;
         p[slot] = slot == Velocity ? fixed(19) : slot == Decay ? 0 : full;
-        check(strike(p, 83, word) != base, "control produced no change");
+        const u32 changed = strike(p, 83, word);
+        if (retired(slot)) check(changed == base, "retired control changed sound");
+        else check(changed != base, "control produced no change");
     }
     const u32 no_hook = strike(normal, 0, word);
     check(no_hook == strike(normal, 127, word), "no-hook default changed");
@@ -147,10 +163,11 @@ void sequence(unsigned key) {
     std::fill_n(words, N, pitch(key));
     player.block(p, words, out);
     player.start(121); // Interrupt an attack, preserving the free-running tremolo.
-    p[Hammer] = 0x21000000;
-    p[Stretch] = full;
+    if (legacyWords) {
+        p[Hammer] = 0x21000000;
+        p[Stretch] = p[Attack] = full;
+    }
     p[Sensitivity] = mid / 2;
-    p[Attack] = full;
     const u32 start = pitch(key + 0.31), end = pitch(key + 2.31);
     unsigned long long audible = nonzero;
     for (unsigned b = 0; b * N < 6 * 44100; ++b) {
@@ -186,8 +203,22 @@ void sequence(unsigned key) {
 }
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--legacy-words") == 0) legacyWords = true;
+        else {
+            std::fprintf(stderr, "unknown argument: %s\n", argv[i]);
+            return 2;
+        }
+    }
     sweep();
+    // Cross every native Vel Sens step with every raw velocity in Auto.
+    for (unsigned step = 0; step <= 100; ++step) {
+        Patch p = normal;
+        p[Sensitivity] = i32((step * 0x7fffffffLL + 50) / 100);
+        for (unsigned v = 1; v <= 127; ++v)
+            strike(p, v, wurli::tabs::PITCH[(step + v) % 64]);
+    }
     for (u32 word : wurli::tabs::PITCH) {
         for (unsigned v = 1; v <= 127; ++v) {
             const auto original = strike(normal, v, word);

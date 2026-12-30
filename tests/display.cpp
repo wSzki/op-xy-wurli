@@ -20,6 +20,10 @@ bool turned(const Node& a, const Node& b) {
     return 1LL * a.a * b.b != 1LL * a.b * b.a || 1LL * a.a * b.a + 1LL * a.b * b.b < 0;
 }
 
+bool hidden(const Node& node) {
+    return node.paint == opxy::draw::Paint::hidden;
+}
+
 struct Screen {
     wurli::DisplayState state{};
     opxy::draw::Input input{};
@@ -133,6 +137,25 @@ void controls(bool reduced_motion) {
         screen.tick();
         const auto rest = screen.frame;
         for (unsigned control = 0; control < 4; ++control) {
+            const unsigned shift_slot = 4 * (bank % 2) + control;
+            const bool absent = screen.shift.held &&
+                                (shift_slot == 1 || shift_slot == 2 || shift_slot == 5);
+            if (absent) {
+                for (opxy::i32 value : {0x7fffffff, 0x12345678, 0}) {
+                    screen.shift.values[shift_slot] = value;
+                    screen.tick();
+                    for (unsigned i = 0; i < 4; ++i) {
+                        const auto& before = rest.nodes[42 + i];
+                        const auto& now = screen.frame.nodes[42 + i];
+                        assert(same_transform(before, now));
+                        assert(before.shade == now.shade && before.paint == now.paint);
+                    }
+                    assert(hidden(screen.frame.nodes[42 + control]));
+                    assert(screen.frame.nodes[42 + control].shade == 0);
+                    assert(!screen.frame.header[control][0]);
+                }
+                continue;
+            }
             auto& value = (screen.shift.held ? screen.shift.values : screen.input.slots)[screen.input.shown[control]];
             value = 0x7fffffff;
             screen.tick();
@@ -141,6 +164,10 @@ void controls(bool reduced_motion) {
                 const auto& now = screen.frame.nodes[42 + i];
                 if (i == control) assert(turned(before, now));
                 else assert(same_transform(before, now));
+                const unsigned slot = 4 * (bank % 2) + i;
+                const bool other_absent = screen.shift.held &&
+                                          (slot == 1 || slot == 2 || slot == 5);
+                assert(hidden(now) == other_absent);
             }
             const char* high = bank == 0 && control == 0 ? "127" :
                                bank == 0 && control == 2 ? "10.0" : "100";
@@ -157,7 +184,10 @@ void pages() {
     screen.input.slots[2] = 0x416c0000;
     screen.input.slots[7] = 0x7fff0000;
     for (auto& value : screen.shift.values) value = 0x40000000;
+    screen.shift.values[1] = 0x7fffffff;  // legacy nonzero words in absent slots
+    screen.shift.values[2] = 0x12345678;
     screen.shift.values[4] = 0;
+    screen.shift.values[5] = 0x7fffffff;
     screen.input.trigger_controls[4] = 1;
     screen.tick();
     const auto rest = screen.frame;
@@ -176,20 +206,28 @@ void pages() {
 
     screen.shift.held = 1;
     screen.tick();
-    row(0, {"vel sens", "hammer", "attack", "balance", "50", "50", "50", "50"});
-    row(8, {"age", "stretch", "drag", "pickup", "0", "50", "50", "50"});
+    row(0, {"vel sens", "", "", "balance", "50", "", "", "50"});
+    row(8, {"age", "", "drag", "pickup", "0", "", "50", "50"});
     assert(bar.y == 0 && turned(frame.nodes[42], rest.nodes[42]));
     assert(key(frame, 61).d > key(rest, 61).d);
+    assert(!std::strcmp(frame.header[0], "50") && !frame.header[1][0] &&
+           !frame.header[2][0] && !std::strcmp(frame.header[3], "50"));
+    assert(!hidden(frame.nodes[42]) && hidden(frame.nodes[43]) &&
+           hidden(frame.nodes[44]) && !hidden(frame.nodes[45]));
 
     // A press reroutes the encoders immediately, while the bar travels.
     screen.page(1);
     screen.tick(16);
     assert(bar.y == 0 && !std::strcmp(frame.header[0], "0"));
+    assert(!frame.header[1][0] && !std::strcmp(frame.header[2], "50") &&
+           !std::strcmp(frame.header[3], "50"));
     screen.tick(16);
     assert(bar.y > 0 && bar.y < 18 * unit);
     screen.tick(154);
-    row(0, {"age", "stretch", "drag", "pickup", "0", "50", "50", "50"});
-    row(8, {"vel sens", "hammer", "attack", "balance"});
+    row(0, {"age", "", "drag", "pickup", "0", "", "50", "50"});
+    row(8, {"vel sens", "", "", "balance", "50", "", "", "50"});
+    assert(!hidden(frame.nodes[42]) && hidden(frame.nodes[43]) &&
+           !hidden(frame.nodes[44]) && !hidden(frame.nodes[45]));
     assert(frame.texts[0].y > frame.texts[8].y);
     for (int i = 0; i < 8; ++i) {
         const auto& step = frame.nodes[wurli::header_start + i];
@@ -202,6 +240,7 @@ void pages() {
     screen.tick();
     row(0, {"bark", "bell", "noise", "decay", "0", "25", "0", "100"});
     row(8, {"velocity", "depth", "rate hz", "speaker"});
+    for (unsigned i = 0; i < 4; ++i) assert(!hidden(frame.nodes[42 + i]));
     assert(bar.y == 18 * unit && key(frame, 61).shade != key(rest, 61).shade);
     screen.note(61, false);
     screen.input.reduced_motion = 1;

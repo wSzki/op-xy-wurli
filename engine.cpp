@@ -105,6 +105,13 @@ inline unsigned grid_index(opxy::u32 word) {
     return lo < 64 && tabs::PITCH[lo] == word ? lo : 64;
 }
 
+// Infer the nearest step from the high bits, then require an exact match.
+// Workbench controls between steps must use the continuous response.
+inline unsigned native_step(opxy::i32 word) {
+    const unsigned step = (((opxy::u32)word >> 15) * 100u + 32768u) >> 16;
+    return step <= 100 && amount(step) == word ? step : 101;
+}
+
 // The first nonzero pitch word selects the reed and starts the hammer once.
 // start() has no pitch argument; later bends change phase, not this strike.
 // strike is latched by render at this onset: Auto keeps the note hook's
@@ -112,8 +119,9 @@ inline unsigned grid_index(opxy::u32 word) {
 inline void note_on(Voice& voice, opxy::u32 pitch0, opxy::Parameters p, unsigned choice) {
     const unsigned strike = choice ? choice : voice.vel_raw;
     const unsigned index = grid_index(pitch0);
-    const bool cached = index < 64 && strike != 0 && (choice || p[Sensitivity] == CENTER)
-        && p[Hammer] == CENTER && p[Stretch] == CENTER && p[AttackTime] == CENTER;
+    const opxy::i32 sensitivity = choice ? CENTER : p[Sensitivity];
+    // At full velocity the sensitivity correction is exactly zero.
+    const bool cached = index < 64 && strike != 0 && (sensitivity == CENTER || strike == 127);
     int midi = 33 + index;
     double f0 = 0;
     if (!cached) {
@@ -132,11 +140,8 @@ inline void note_on(Voice& voice, opxy::u32 pitch0, opxy::Parameters p, unsigned
     // Bends and glides reuse the struck reed's tuning, not a new random draw.
     const opxy::i32 spread = (opxy::i32)((opxy::u32)midi * 2654435761u) >> 8;
     voice.detune = nd.detune + opxy::q31::multiply(spread, p[Age]);
-    for (unsigned k = 1; k < MODE_COUNT; ++k) {
-        const opxy::i32 ratio = (opxy::i32)nd.ratios_q24[k];
-        voice.upper_ratio[k - 1] = ratio +
-            opxy::q31::multiply(ratio >> 3, p[Stretch] - CENTER);
-    }
+    for (unsigned k = 1; k < MODE_COUNT; ++k)
+        voice.upper_ratio[k - 1] = nd.ratios_q24[k];
 
     if (cached) {
         const tabs::Strike& s = tabs::STRIKES[index][strike - 1];
@@ -147,9 +152,20 @@ inline void note_on(Voice& voice, opxy::u32 pitch0, opxy::Parameters p, unsigned
         voice.onset_w_q31 = s.weight;
         voice.out_gain_q31 = s.gain;
     } else {
-        excite(voice, nd, f0, p, choice);
+        const unsigned step = native_step(sensitivity);
+        float v, log_curve;
+        if (step <= 100 && strike != 0) {
+            const auto& touch = tabs::TOUCH[step][strike - 1];
+            v = touch.velocity;
+            log_curve = touch.log_curve;
+        } else {
+            v = strike_velocity(strike, sensitivity);
+            log_curve = log_response(v);
+        }
+        // The original gain interpolation uses the integer for unmodified strikes.
+        excite(voice, nd, f0, v, log_curve, sensitivity == CENTER ? strike : (double)v * 127.0);
     }
-    if (p[Bell] || p[Hammer] != CENTER || p[Stretch] != CENTER) {
+    if (p[Bell]) {
         // Boost only the upper modes. Reserve enough room for their worst
         // simultaneous peak without saturating each oscillator sum.
         opxy::i32 room = 0x7fffffff;

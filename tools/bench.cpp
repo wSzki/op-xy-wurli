@@ -1,5 +1,5 @@
 #include <engine.cpp>
-#include "../strike_tables.h"
+#include <strike_tables.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -26,17 +26,20 @@ i32 audio[notes * span][opxy::block_frames];
 
 i32 q31(double x) { return static_cast<i32>(x * 2147483648.0); }
 
-void prepare(bool offGrid) {
+enum Scenario { Default, Sensitive, OffGrid };
+void prepare(Scenario scenario) {
+    const bool offGrid = scenario == OffGrid;
     // Auto velocity, in saved order (main bank, then Shift). Native full decay.
     const i32 defaults[] = {0x800000, q31(.5), q31(.5111), 0, 0, 0, 0, 0x7fff0000,
         q31(.5), q31(.5), q31(.5), q31(.5), 0, q31(.5), q31(.5), q31(.5)};
     const i32 adjusted[] = {0x800000, q31(.37), q31(.63), q31(.43), q31(.29),
-        q31(.38), q31(.31), q31(.87), q31(.68), q31(.41), q31(.61), q31(.39),
-        q31(.23), q31(.59), q31(.47), q31(.67)};
+        q31(.38), q31(.31), q31(.87), q31(.68), q31(.5), q31(.5), q31(.39),
+        q31(.23), q31(.5), q31(.47), q31(.67)};
     const i32* params = offGrid ? adjusted : defaults;
     for (unsigned n = 0; n < notes; ++n) {
         Input& in = inputs[n];
         std::copy(params, params + 16, in.params);
+        if (scenario == Sensitive) in.params[wurli::Sensitivity] = (52LL * 0x7fffffff + 50) / 100;
         // Visit each reed four times with different touches. Hold pitch throughout.
         const int midi = 33 + (37 * n) % 64;
         const double bend = offGrid ? ((n & 1) ? .273 : -.183) : 0.0;
@@ -102,8 +105,9 @@ double measure(Phase phase, u32& digest) {
 int main() {
     std::printf("Host median of %u batches x %u notes; block indices start at zero\n", repeats, notes);
     const char* labels[] = {"note_on only", "first [0]", "attack [1..9]", "sustain [96..104]"};
-    for (bool offGrid : {false, true}) {
-        prepare(offGrid);
+    const char* scenarios[] = {"stock pitch / default", "stock pitch / Vel Sens 52", "off-grid / non-default"};
+    for (Scenario scenario : {Default, Sensitive, OffGrid}) {
+        prepare(scenario);
         double samples[Count][repeats];
         u32 digests[Count] = {};
         // Warm each path and rotate measurement order to spread short-term drift.
@@ -118,7 +122,7 @@ int main() {
             std::fprintf(stderr, "Isolated strike disagrees with first render\n");
             return 1;
         }
-        std::puts(offGrid ? "off-grid / non-default" : "stock pitch / default");
+        std::puts(scenarios[scenario]);
         for (unsigned p = 0; p < Count; ++p) {
             std::sort(samples[p], samples[p] + repeats);
             std::printf("  %-18s %8.1f ns/%-6s  digest %08x\n", labels[p],

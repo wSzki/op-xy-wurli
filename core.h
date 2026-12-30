@@ -34,7 +34,7 @@ struct Voice {
     opxy::u32 onset_len_v;         // strike-dependent ramp length, samples
     opxy::u32 onset_inc_v;         // strike-dependent ramp phase increment
     opxy::i32 detune;              // Q30 including per-key Age offset
-    opxy::i32 upper_ratio[4];      // Q24 including Stretch, modes 1..4
+    opxy::i32 upper_ratio[4];      // Q24 reed ratios, modes 1..4
     opxy::i32 pickup_beta;         // Q30 pickup network pole
 };
 

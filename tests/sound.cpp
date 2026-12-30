@@ -318,9 +318,8 @@ void strike_controls() {
     static opxy::i32 original[blocks * opxy::block_frames], changed[blocks * opxy::block_frames];
     static opxy::i32 played[blocks * opxy::block_frames];
     const struct { Control slot; const char* name; } controls[] = {
-        {Bell, "Bell"}, {Noise, "Noise"}, {Sensitivity, "Sensitivity"}, {Hammer, "Hammer"},
-        {Attack, "Attack"}, {Balance, "Balance"}, {Age, "Age"}, {Stretch, "Stretch"},
-        {Drag, "Drag"}, {Pickup, "Pickup"}
+        {Bell, "Bell"}, {Noise, "Noise"}, {Sensitivity, "Sensitivity"},
+        {Balance, "Balance"}, {Age, "Age"}, {Drag, "Drag"}, {Pickup, "Pickup"}
     };
     Params p;
     fill_params(p, VEL_AUTO, 0.0, 0.0, 0.0);
@@ -376,7 +375,7 @@ void control_response() {
     play(Noise, 1.0, 55.0, 127);
     check(burst > 0.0 && energy(sig, 0, 44) > burst, "Noise strengthens the attack burst");
 
-    double sensitivity[3], hammer[3], attack[3], balance[3], stretch[3], drag[3], pickup[3];
+    double sensitivity[3], balance[3], drag[3], pickup[3];
     bool fixed_unchanged = true, sounding = true;
     for (unsigned i = 0; i < 3; ++i) {
         const double setting = i * 0.5;
@@ -385,16 +384,10 @@ void control_response() {
         p[0] = velocity_word(64);
         run(v, p, pitch_for_hz(c4), blocks, i ? sig : fixed, nullptr, 110);
         if (i) fixed_unchanged &= same_samples(fixed, sig, blocks);
-        play(Hammer, setting, c4, 80);
-        hammer[i] = partial();
-        play(Attack, setting, c4, 80);
-        attack[i] = energy(sig, 0, 128) / energy(sig, 4410, 13230);
         play(Balance, setting, 130.8127827, 80);
         const double bass = energy(sig, 4410, 13230);
         play(Balance, setting, 1046.5022, 80);
         balance[i] = energy(sig, 4410, 13230) / bass;
-        play(Stretch, setting, c4, 80);
-        stretch[i] = partial();
         play(Drag, setting, 1046.5022, 127);
         drag[i] = energy(sig, 11025, 13230) / energy(sig, 2205, 4410);
         play(Pickup, setting, c4, 80);
@@ -403,14 +396,90 @@ void control_response() {
     check(0.0 < sensitivity[0] && sensitivity[0] < sensitivity[1] && sensitivity[1] < sensitivity[2],
           "higher Sensitivity makes a middle Auto strike louder");
     check(fixed_unchanged, "Sensitivity has no effect on fixed velocity");
-    check(hammer[0] < hammer[1] && hammer[1] < hammer[2], "harder Hammer excites more upper mode");
-    check(attack[0] > attack[1] && attack[1] > attack[2], "longer Attack softens the leading edge");
     check(balance[0] < balance[1] && balance[1] < balance[2], "Balance tilts from bass to treble");
-    check(stretch[0] < stretch[1] && stretch[2] < stretch[1],
-          "both Stretch extremes move energy away from the natural upper mode");
     check(drag[0] > drag[1] && drag[1] > drag[2], "more Drag damps a hard treble strike faster");
     check(sounding && pickup[0] < pickup[1] && pickup[1] < pickup[2],
           "a closer Pickup increases harmonic richness");
+}
+
+// Hammer, Attack and Stretch keep their old Shift slot indices but are
+// retired: every input word must produce the same raw PCM as 50. Cover exact
+// and off-grid starts, Auto at noncenter Sensitivity, fixed strikes, legacy
+// simultaneous values and the raw zero words of absent Shift slots.
+void retired_controls() {
+    const unsigned blocks = 64;
+    static opxy::i32 base[blocks * opxy::block_frames];
+    static opxy::i32 probe[blocks * opxy::block_frames];
+    const unsigned retired[3] = {Hammer, Attack, Stretch};
+    const opxy::u32 exact = wurli::tabs::PITCH[36];  // A4, MIDI 69
+    const opxy::u32 off_grid = exact + 1;
+    const struct {
+        const char* name;
+        opxy::u32 pitch;
+        unsigned hook;
+        unsigned choice;
+        opxy::i32 sensitivity;
+    } cases[] = {
+        {"exact-grid Auto", exact, 80, 0, 0x40000000},
+        {"off-grid Auto", off_grid, 80, 0, 0x40000000},
+        {"exact-grid Auto Sens 0", exact, 80, 0, 0},
+        {"exact-grid Auto Sens 100", exact, 80, 0, 0x7fffffff},
+        {"off-grid Auto Sens 0", off_grid, 80, 0, 0},
+        {"off-grid Auto Sens 100", off_grid, 80, 0, 0x7fffffff},
+        {"exact-grid fixed 20", exact, 127, 20, 0x40000000},
+        {"off-grid fixed 20 Sens 100", off_grid, 127, 20, 0x7fffffff},
+        {"exact-grid fixed 127 Sens 0", exact, 1, 127, 0},
+        {"off-grid fixed 64", off_grid, 1, 64, 0x40000000},
+    };
+    const opxy::i32 words[] = {
+        0, 1, 0x1fffffff, 0x3fffffff, 0x7fffffff, 0x12345678, -0x7fffffff - 1
+    };
+    const opxy::i32 simultaneous[][3] = {
+        {0, 0, 0},                                          // absent slots
+        {0x7fffffff, 0, 0x7fffffff},
+        {0x20000000, 0x60000000, 0x00000001},
+        {0x12345678, 0x7fffffff, -0x7fffffff - 1},
+    };
+    for (const auto& c : cases) {
+        Params p;
+        fill_params(p, c.choice, 0.0, 0.0, 0.0);
+        p[Sensitivity] = c.sensitivity;
+        wurli::Voice v{};
+        run(v, p, c.pitch, blocks, base, nullptr, c.hook);
+        bool nonzero = false;
+        for (unsigned i = 0; i < blocks * opxy::block_frames; ++i)
+            nonzero |= base[i] != 0;
+        bool singles = true;
+        for (unsigned slot : retired) {
+            for (opxy::i32 word : words) {
+                p[slot] = word;
+                run(v, p, c.pitch, blocks, probe, nullptr, c.hook);
+                singles &= same_samples(base, probe, blocks);
+            }
+            p[slot] = 0x40000000;
+        }
+        bool together = true;
+        for (const auto& row : simultaneous) {
+            for (unsigned i = 0; i < 3; ++i) p[retired[i]] = row[i];
+            run(v, p, c.pitch, blocks, probe, nullptr, c.hook);
+            together &= same_samples(base, probe, blocks);
+        }
+        for (unsigned slot : retired) p[slot] = 0x40000000;
+        std::printf("     %s: ", c.name);
+        check(nonzero && singles, "retired single values match 50 raw PCM");
+        check(nonzero && together, "legacy simultaneous and zero slots match 50 raw PCM");
+
+        // A held note must ignore automation of the retired controls too.
+        wurli::Voice chain{};
+        wurli::initialize(chain, shared_storage(), 1);
+        wurli::note(chain, shared_storage(), c.hook < 128u ? c.hook : 127u);
+        wurli::start(chain, shared_storage(), 1);
+        render_into(chain, p, c.pitch, 0, blocks / 2, probe);
+        for (unsigned i = 0; i < 3; ++i) p[retired[i]] = simultaneous[3][i];
+        render_into(chain, p, c.pitch, blocks / 2, blocks / 2, probe);
+        check(nonzero && same_samples(base, probe, blocks),
+              "held note ignores retired-control automation");
+    }
 }
 
 // Time many cycles after the burst on a medium strike, where there is one
@@ -460,8 +529,8 @@ void control_extremes() {
             fill_params(p, VEL_AUTO, 0.0, 0.0, speaker);
             std::fill(p + Bark, p + ControlCount, setting ? q31_of(1.0) : 0);
             if (setting >= 2) {
-                // Maximum drive with short attack and minimum damping, both tilts.
-                p[Attack] = p[Drag] = 0;
+                // Maximum drive with minimum damping and both tilts.
+                p[Drag] = 0;
                 if (setting == 2) p[Balance] = 0;
             }
             for (unsigned midi = 33; midi <= 96; ++midi) {
@@ -1157,6 +1226,7 @@ int main() {
     held_controls();
     strike_controls();
     control_response();
+    retired_controls();
     aged_tuning();
     control_extremes();
 

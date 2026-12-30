@@ -15,45 +15,42 @@ const opxy::u32 NOISE_FADE = 16u;      // quadratic fade-in samples
 // the Shift row after them; its exact midpoint (step 50) is 0x40000000.
 enum Control {
     Velocity, Depth, Rate, Speaker, Bark, Bell, Noise, Decay,
-    Sensitivity, Hammer, AttackTime, Balance, Age, Stretch, Drag, Pickup
+    Sensitivity, Balance = 11, Age, Drag = 14, Pickup
 };
 const opxy::i32 CENTER = 0x40000000;
 
-inline float bipolar(opxy::i32 word) {
-    return (float)(word - CENTER) * (1.0f / 1073741824.0f);
+// Native Shift steps are round(step * (2^31 - 1) / 100).
+inline opxy::i32 amount(unsigned step) {
+    return (opxy::i32)(step * 21474836u + (((step * 47u + 50u) * 5243u) >> 19));
 }
 
-// The generator and off-grid notes use the same physical model. Only the
-// excitation depends on hammer, stretch, sensitivity and exact start pitch.
-inline void excite(Voice& voice, const tabs::NoteData& nd, double f0,
-                   opxy::Parameters p, unsigned choice) {
-    // The latched strike velocity (Auto = the note hook's velocity, 127 = ff
-    // when the SDK provides no hook call). openwurli velocity_scurve
-    // (k = 1.5), normalized to 0..1, then raised to the reed's velocity
-    // exponent (tables.rs bell).
-    const unsigned strike = choice ? choice : voice.vel_raw;
-    float v = (float)strike / 127.0f;
-    double strike_level = strike;
-    if (!choice && p[Sensitivity] != CENTER) {
-        // Higher sensitivity gives more excitation at the same touch.
-        // Keep the continuous velocity between MIDI steps.
-        v += 0.75f * bipolar(p[Sensitivity]) * v * (1.0f - v);
-        strike_level = (double)v * 127.0;
-    }
+inline float strike_velocity(unsigned strike, opxy::i32 sensitivity) {
+    const float v = (float)strike / 127.0f;
+    const float offset = (float)(sensitivity - CENTER) * (1.0f / 1073741824.0f);
+    return v + 0.75f * offset * v * (1.0f - v);
+}
+
+// Store the pitch-independent part of the curve, not a rounded MIDI strike.
+inline float log_response(float v) {
     const float e = 1.5f * (v - 0.5f);
     const float s = e >= 0.0f ? 1.0f / (1.0f + math::exp_neg(e))
                               : 1.0f / (1.0f + math::exp_pos(-e));
     const float s0 = 1.0f / (1.0f + math::exp_pos(0.75f));
     const float s1 = 1.0f / (1.0f + math::exp_neg(0.75f));
     const float scurve = (s - s0) / (s1 - s0);
-    const float vel_scale = math::f_pow(scurve, (float)nd.vel_exp);
+    return math::log2_pos(scurve);
+}
+
+// The generator and continuous path use the same reed model at the exact pitch.
+inline void excite(Voice& voice, const tabs::NoteData& nd, double f0,
+                   float v, float log_curve, double strike_level) {
+    const float vel_scale = math::exp2f_impl((double)(float)nd.vel_exp * (double)log_curve);
 
     // Dwell (hammer.rs): ff holds the reed 0.75 cycles of the fundamental,
     // pp a full cycle; the longer contact filters out more high modes. The
     // normalized filter is 1.0 at mode 0; at velocity 127 it reconstructs the
     // previous ff dwell (to float rounding) on the now dwell-free table.
     float t_dwell = (0.75f + 0.25f * (1.0f - v)) / (float)f0;
-    if (p[Hammer] != CENTER) t_dwell *= 1.0f - 0.5f * bipolar(p[Hammer]);
     if (t_dwell < 0.0003f) t_dwell = 0.0003f;
     if (t_dwell > 0.020f) t_dwell = 0.020f;
     float a[MODE_COUNT];
@@ -74,10 +71,6 @@ inline void excite(Voice& voice, const tabs::NoteData& nd, double f0,
     // cos^2 as the strike softens (blend weight 1 - v).
     float ol = (1.0f + (1.0f - v)) / (float)f0;
     if (ol < 0.002f) ol = 0.002f;
-    if (p[AttackTime] != CENTER) {
-        const float shape = bipolar(p[AttackTime]);
-        ol *= 1.0f + (shape < 0 ? 0.75f : 3.0f) * shape;
-    }
     // At pitch word 1 even an ff period is 2^32 samples. A half-cycle
     // of onset phase can last at most 2^31 samples at one phase bit/sample.
     float samples = ol * 44100.0f;

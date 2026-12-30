@@ -26,15 +26,14 @@ int main() {
     for (auto word : pitch) std::printf("%u,", unsigned(word));
     std::puts("\n};\nstruct Strike { opxy::i32 env[5], noise; opxy::u32 len, inc; opxy::i32 weight, gain; };\n"
               "const Strike STRIKES[64][127] = {");
-    opxy::i32 params[16] = {};
-    params[Sensitivity] = params[Hammer] = params[Stretch] = params[AttackTime] = CENTER;
     for (unsigned i = 0; i < 64; ++i) {
         const auto& nd = tabs::NOTE_DATA[i];
         Voice v{};
         for (unsigned k = 1; k < MODE_COUNT; ++k) v.upper_ratio[k - 1] = nd.ratios_q24[k];
         std::puts("{");
         for (unsigned vel = 1; vel <= 127; ++vel) {
-            excite(v, nd, pitch[i] * (44100.0 / 4294967296.0), params, vel);
+            const float speed = strike_velocity(vel, CENTER);
+            excite(v, nd, pitch[i] * (44100.0 / 4294967296.0), speed, log_response(speed), vel);
             std::printf("{{");
             for (auto e : v.mode_env) std::printf("%d,", int(e));
             std::printf("},%d,%u,%u,%d,%d},\n", int(v.noise_env), unsigned(v.onset_len_v),
@@ -56,6 +55,16 @@ int main() {
             x2 = x1; x1 = opxy::i32(rng);
             y2 = y1; y1 = add(y, y);
             std::printf("%d,%s", int(y1), j % 10 == 9 ? "\n" : "");
+        }
+        std::puts("\n},");
+    }
+    std::puts("};\nstruct Touch { float velocity, log_curve; };\n"
+              "const Touch TOUCH[101][127] = {");
+    for (unsigned step = 0; step <= 100; ++step) {
+        std::puts("{");
+        for (unsigned vel = 1; vel <= 127; ++vel) {
+            const float speed = strike_velocity(vel, amount(step));
+            std::printf("{%.8ef,%.8ef},%s", speed, log_response(speed), vel % 4 ? "" : "\n");
         }
         std::puts("\n},");
     }

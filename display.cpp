@@ -8,6 +8,9 @@ using namespace opxy::draw;
 using opxy::i32;
 using opxy::u32;
 
+// Hammer, Attack and Stretch are fixed placeholders; keep their Shift slots inert.
+constexpr u32 shift_absent = (1u << 1) | (1u << 2) | (1u << 5);
+
 // The SDK header calls place() for ordinary upright nodes. Give it a view of
 // our affine frame so those eight translations go straight into the matrices.
 struct HeaderView {
@@ -25,10 +28,14 @@ void draw_header(PageHeader& state, const opxy::SynthScreenInput& input, Frame& 
                  const i32* values, bool shifted) {
     const char* const main_titles[8] = {"velocity", "depth", "rate hz", "speaker",
                                         "bark", "bell", "noise", "decay"};
-    const char* const shift_titles[8] = {"vel sens", "hammer", "attack", "balance",
-                                         "age", "stretch", "drag", "pickup"};
+    const char* const shift_titles[8] = {"vel sens", "", "", "balance",
+                                         "age", "", "drag", "pickup"};
     char captions[8][header_capacity];
     for (int i = 0; i < 8; ++i) {
+        if (shifted && (shift_absent & (1u << i))) {
+            captions[i][0] = 0;
+            continue;
+        }
         const i32 value = values[i];
         if (!shifted && i == 0) {
             const i32 velocity = value < 0 ? 0 : value >> 24;
@@ -116,7 +123,7 @@ void cabinet(Frame& frame, const Camera& view) {
     }
 }
 
-void controls(Frame& frame, const Camera& view, const i32* shown) {
+void controls(Frame& frame, const Camera& view, const i32* shown, u32 absent) {
     // Scale the collars, caps and pointers together, not the spacing on the panel.
     Matrix collar = view.fascia(-48);
     const i32 step_x = 32 * collar.a, step_y = 32 * collar.b;
@@ -130,12 +137,13 @@ void controls(Frame& frame, const Camera& view, const i32* shown) {
         cap.x += 3 * view.yaw.sin;
         cap.y += 3 * (view.yaw.cos / 2);
         affine(frame, 114 + i, cap);
-        const Turn t = sweep(shown[i], 1400);
+        const bool inert = absent & (1u << i);
+        const Turn t = sweep(inert ? 0x40000000 : shown[i], 1400);
         const Matrix pointer = {floor_q10(cap.a * t.cos + cap.c * t.sin),
                                 floor_q10(cap.b * t.cos + cap.d * t.sin),
                                 floor_q10(cap.c * t.cos - cap.a * t.sin),
                                 floor_q10(cap.d * t.cos - cap.b * t.sin), cap.x, cap.y};
-        affine(frame, 42 + i, pointer);
+        affine(frame, 42 + i, pointer, 0, inert ? Paint::hidden : Paint::keep);
         collar.x += step_x;
         collar.y += step_y;
     }
@@ -195,7 +203,8 @@ inline void display(DisplayState& state, const opxy::SynthScreenInput& input, Fr
     const i32* values = shifted ? shift->values : input.slots().data();
     draw_header(state.header, input, frame, values, shifted);
     cabinet(frame, view);
-    controls(frame, view, values + 4 * state.header.page);
+    const u32 absent = shifted ? (shift_absent >> (4 * state.header.page)) & 0xfu : 0u;
+    controls(frame, view, values + 4 * state.header.page, absent);
     keyboard(frame, view, input);
 }
 } // namespace wurli

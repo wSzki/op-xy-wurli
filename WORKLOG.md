@@ -2,6 +2,37 @@
 
 ## 2026-12-30
 
+### Fixed strike controls
+
+Keep the saved positions of Vel Sens, Balance, Age, Drag and Pickup. Ignore
+the former Hammer, Attack and Stretch words, including locks. An absent
+control reads as zero, which is not the old midpoint. The reference therefore
+uses 50 for those three controls even when testing old project values.
+
+Use the full strike table at velocity 127 regardless of Vel Sens: the
+correction contains the factor `1 - v`, which is zero at full velocity.
+For other native settings, precompute the adjusted velocity and the logarithm
+of the response before the per-reed exponent. Keep the exact gain interpolation
+and use the continuous calculation between steps. This does not change the
+voice budget or guarantee glitch-free playback on hardware.
+
+Compared with `51959be` at the three midpoints, 62,010 host strikes
+matched byte for byte (67,254,016 Q31 frames), including a second pass
+with old control words. The comparison covers all 101 Vel Sens settings
+at all 127 input velocities. Both SDK builds passed the machine tests.
+
+For the native comparison, both trio builds used Open-XY staging `9e0e340e`
+with trio `b47c8b6d`, profiling off. The new build used 102,172 more
+initialized bytes and the same BSS. In 17 paired emu-xy scenarios, the
+three-note Hammer edit went from 16 of 16 attacks with repeated audio to
+none. The mixed-velocity test at raised sensitivity improved from 8 to 4
+of 16. The wide chord reaching MIDI 25 regressed from none to 4 of 16
+(six repeated frames each). Both builds had jumps in that case.
+Splitting eight notes 4+4 or 3+3+1+1 still affected 4 or 12 of 12 attacks,
+respectively. The 86-note and 640-note USB runs had no detected repeats.
+These counts flag repeated samples 64 frames apart, not a listening test
+or a hardware deadline measurement.
+
 ### Wurli attack cost and sound parity
 
 The original Play build repeated audio at five chord attacks in an empty

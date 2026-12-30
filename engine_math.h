@@ -95,11 +95,6 @@ inline float pow10_db(float db) {
     return exp2f_impl((double)db * 0.1660964047443681);  // log2(10)/20
 }
 
-// f^p for f > 0.
-inline float f_pow(float f, float p) {
-    return exp2f_impl((double)p * (double)log2_pos(f));
-}
-
 // sin and cos of x via range reduction to [0, pi/2) and quadrant folding.
 inline void sincos_poly(float x, float* s, float* c) {
     const float kf = x * 0.15915494309189535f;  // x / (2 pi)

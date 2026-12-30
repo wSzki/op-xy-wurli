@@ -1,5 +1,10 @@
 # Wurli changelog
 
+## Unreleased
+
+- Fix Hammer, Attack and Stretch at 50. Their Shift positions are inactive. Older sounds that changed these controls now use the centered sound.
+- Keep Vel Sens adjustable in Auto and precompute the touch curve for all 101 settings and 127 velocities. Fixed strikes still bypass Vel Sens.
+
 ## 2026-12-30
 
 - Precompute the hammer noise and normal keyboard strikes to reduce CPU spikes on chords. Retain all eight voices and the full velocity range.

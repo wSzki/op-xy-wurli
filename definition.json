@@ -15,11 +15,11 @@
   ],
   "shift": [
     {"id":"sensitivity","label":"Vel Sens","default":0.5,"mapping":{"kind":"linear","minimum":0,"maximum":1},"display":"percent"},
-    {"id":"hammer","label":"Hammer","default":0.5,"mapping":{"kind":"linear","minimum":0,"maximum":1},"display":"percent"},
-    {"id":"attack","label":"Attack","default":0.5,"mapping":{"kind":"linear","minimum":0,"maximum":1},"display":"percent"},
+    {"id":"hammer","label":"","default":0,"mapping":{"kind":"linear","minimum":0,"maximum":1},"display":"percent","absent":true},
+    {"id":"attack","label":"","default":0,"mapping":{"kind":"linear","minimum":0,"maximum":1},"display":"percent","absent":true},
     {"id":"balance","label":"Balance","default":0.5,"mapping":{"kind":"linear","minimum":0,"maximum":1},"display":"percent"},
     {"id":"age","label":"Age","default":0,"mapping":{"kind":"linear","minimum":0,"maximum":1},"display":"percent"},
-    {"id":"stretch","label":"Stretch","default":0.5,"mapping":{"kind":"linear","minimum":0,"maximum":1},"display":"percent"},
+    {"id":"stretch","label":"","default":0,"mapping":{"kind":"linear","minimum":0,"maximum":1},"display":"percent","absent":true},
     {"id":"drag","label":"Drag","default":0.5,"mapping":{"kind":"linear","minimum":0,"maximum":1},"display":"percent"},
     {"id":"pickup","label":"Pickup","default":0.5,"mapping":{"kind":"linear","minimum":0,"maximum":1},"display":"percent"}
   ],

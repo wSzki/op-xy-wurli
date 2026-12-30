@@ -10,8 +10,8 @@ Illustration inspired by: [Slow Magic’s Roads](https://github.com/slowmagic222
 
 ## Controls
 
-Press any encoder to switch pages. Hold **Shift** for four more controls per page.
-The defaults preserve the original four-control sound.
+Press any encoder to switch pages. Hold **Shift** for the extra controls below.
+The OP-XY shares eight Wurli voices across tracks.
 
 | Page | Encoder | Control | Default | Turn clockwise |
 |---|---|---|---|---|
@@ -24,13 +24,14 @@ The defaults preserve the original four-control sound.
 | 2 | 3 | Noise | 0 | Bring out the hammer noise. |
 | 2 | 4 | Decay | 100 | Let the reed ring longer. At 100 it rings naturally. |
 | Shift + 1 | 1 | Sensitivity (Vel Sens) | 50 | Get a harder strike with the same touch. Auto only. |
-| Shift + 1 | 2 | Hammer | 50 | Shorten hammer contact for a harder attack. |
-| Shift + 1 | 3 | Attack | 50 | Slow the reed’s onset without stretching the hammer noise. |
 | Shift + 1 | 4 | Balance | 50 | Shift emphasis from lower to higher keys. |
 | Shift + 2 | 1 | Age | 0 | Increase tuning differences between keys. |
-| Shift + 2 | 2 | Stretch | 50 | Raise the upper resonances without changing the note’s pitch. |
 | Shift + 2 | 3 | Drag | 50 | Make the fundamental fade faster, especially on hard strikes. |
 | Shift + 2 | 4 | Pickup | 50 | Brighten the tone by bringing out upper harmonics. |
+
+**Hammer, Attack and Stretch are fixed at 50.** Their Shift positions are blank.
+Soft notes still take longer to speak than hard notes. To change how the keys respond,
+leave Velocity on Auto and turn Shift + encoder 1 on page 1. Vel Sens ranges from 0 to 100.
 
 **Modulation:** Pages 1 and 2 accept LFOs. Velocity, Bell and Noise take effect at the next strike.
 Shift controls also apply at the next strike and accept step locks, but not LFOs or slides.
@@ -41,6 +42,8 @@ Use the track envelope for release and track volume for loudness.
 
 **Default, Dry, Tremolo and Cabinet** all use Auto. At Vel Sens 50, Auto follows incoming velocity unchanged.
 
+- **OP-XY projects and presets:** Wurli ignores saved Hammer, Attack and Stretch values and their step locks. If you used values other than 50, the sound changes. The other controls keep their positions.
+- **Workbench patches with Hammer, Attack and Stretch:** Edit a copy of the JSON before importing. Remove `hammer`, `attack` and `stretch` from `parameters`. Set entries 9, 10 and 13 of `parametersQ31` to `0` (count from zero). Keep all 16 entries.
 - **Four-control projects:** Set Decay to 100 and reselect engine LFO destinations.
 - **Four-control workbench patches:** Copy the four values into a fresh default patch.
 - **Earlier 16-control patches:** Set Decay to `100 − old Decay` and Vel Sens to `100 − old Curve`. In workbench JSON, rename `curve` to `sensitivity`.
@@ -48,13 +51,14 @@ Use the track envelope for release and track volume for loudness.
 
 ## How strikes work
 
-The optimization keeps the same timbre, controls and presets. It precomputes the initial reed response for all 127 velocities at 64 exact OP-XY pitches (MIDI 33–96).
-Wurli uses these values when Hammer, Stretch and Attack are at 50. Auto also requires Vel Sens at 50.
-
-If any condition fails or the starting pitch falls between or outside those pitches, Wurli uses the continuous model at note onset.
-It never rounds the pitch to fit the table.
+Wurli stores the initial reed response for 127 velocities at 64 exact OP-XY pitches (MIDI 33–96).
+It uses that response for fixed strikes and for Auto at Vel Sens 50 or maximum strike velocity.
+At other sensitivities it looks up the touch curve for each native setting and velocity, then applies the reed’s own response.
+It calculates intermediate sensitivity values directly and never rounds a pitch or adjusted velocity to fit a table.
 Later bends change the pitch without striking the reed again.
 Both paths use the same prefiltered hammer noise per reed. Wurli still applies the noise level and envelope as you play.
+
+Dense chords can still crackle, particularly with non-default Vel Sens, very low notes or several tracks striking together.
 
 ## Build
 
@@ -85,24 +89,26 @@ c++ -std=c++17 -ffp-contract=off -I"$SDK/sdk/include" tools/gen_strikes.cpp -o "
 
 ## Compare host audio
 
-Compile the same harness against the reference and current engines. Both runs use the current pitch grid and the same SDK.
-`cmp` exits silently with status 0 if the raw Q31 samples match byte for byte.
+Compare against the previous engine with Hammer, Attack and Stretch at 50.
+Run the new engine again with old values in those slots. Both comparisons should match byte for byte.
 
 ```sh
 (
   set -e
   SDK=../open-xy
   tmp=$(mktemp -d)
-  ref=b59e3515fb5dce33c5534b4e7db76768728090ee
+  ref=51959be74dd3be44b6c256c6bb7f3eeca07a5d23
   git archive --prefix=reference/ "$ref" | tar -xf - -C "$tmp"
   for version in reference current; do
     root=.
     if [ "$version" = reference ]; then root="$tmp/reference"; fi
-    c++ -I"$root" -I"$SDK/sdk/include" -std=c++17 -O3 -ffp-contract=off -DNDEBUG \
+    c++ -I"$root" -I. -I"$SDK/sdk/include" -std=c++17 -O3 -ffp-contract=off -DNDEBUG \
       tools/compare_pcm.cpp -o "$tmp/$version-render"
     "$tmp/$version-render" > "$tmp/$version.pcm"
   done
   cmp "$tmp/reference.pcm" "$tmp/current.pcm"
+  "$tmp/current-render" --legacy-words > "$tmp/legacy.pcm"
+  cmp "$tmp/reference.pcm" "$tmp/legacy.pcm"
 )
 ```
 
