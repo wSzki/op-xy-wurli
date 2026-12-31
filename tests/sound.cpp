@@ -3,6 +3,7 @@
 #include "../engine.cpp"
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <cstdio>
 
 namespace {
@@ -542,6 +543,128 @@ void control_extremes() {
         }
     }
     check(bounded, "all 64 keys sound within the declared peak at control extremes, dry and wet");
+}
+
+// Compare public callback output, not cache counters or private fields.
+constexpr unsigned probe_blocks = 16;
+using Probe = opxy::i32[probe_blocks * opxy::block_frames];
+
+void probe_note(wurli::Voice& voice, wurli::Shared& shared, opxy::u32 owner,
+                const Params& params, unsigned velocity, opxy::u32 pitch,
+                Probe& out, bool restart = false) {
+    if (!restart) wurli::initialize(voice, shared, owner);
+    wurli::note(voice, shared, velocity);
+    wurli::start(voice, shared, owner);
+    opxy::u32 words[opxy::block_frames] = {};
+    for (unsigned b = 0; b < probe_blocks; ++b) {
+        // A restart waits one block and 17 samples for its first pitch.
+        for (unsigned i = 0; i < opxy::block_frames; ++i)
+            words[i] = restart && (b == 0 || (b == 1 && i < 17)) ? 0 : pitch;
+        wurli::render(voice, shared, owner, out + b * opxy::block_frames, params, words);
+    }
+}
+
+void stale_voice_and_restart() {
+    Params history, target;
+    fill_params(history, VEL_AUTO, 0.7, 0.51, 0.6);
+    history[Bark] = history[Bell] = history[Noise] = q31_of(0.8);
+    history[Age] = history[Pickup] = q31_of(0.9);
+    fill_params(target, VEL_AUTO, 0.6, 0.51, 0.45);
+    target[Sensitivity] = q31_of(0.35);
+    const auto pitch = pitch_for_hz(329.6275569) + 5u;
+    wurli::Voice a{}, b{}, clean{};
+    wurli::Shared shared{}, fresh{};
+    Probe left, right, reference;
+    probe_note(a, shared, 1, history, 35, pitch_for_hz(130.81), left);
+    probe_note(b, fresh, 2, target, 111, pitch_for_hz(1046.50), right);
+    // Equal histories for the free-running LFO, unequal for the signal path.
+    probe_note(a, shared, 1, target, 91, pitch, left, true);
+    probe_note(b, fresh, 2, target, 91, pitch, right, true);
+    wurli::initialize(clean, fresh, 3);
+    probe_note(clean, fresh, 3, target, 91, pitch, reference, true);
+    check(same_samples(left, right, probe_blocks) && !same_samples(left, reference, probe_blocks),
+          "delayed same-owner restart retains only tremolo phase across histories");
+    probe_note(a, shared, 1, target, 91, pitch, left);
+    wurli::Voice cold{};
+    wurli::Shared empty{};
+    probe_note(cold, empty, 1, target, 91, pitch, reference);
+    check(same_samples(left, reference, probe_blocks),
+          "initialize resets dirty voice state even on a repeated strike");
+}
+
+void strike_result_reuse() {
+    wurli::Shared hot{};
+    wurli::Voice tracks[2] = {};
+    Probe actual, expected;
+    unsigned turn = 0;
+    auto matches = [&](opxy::u32 pitch, unsigned velocity, double sensitivity, double age) {
+        Params p;
+        fill_params(p, VEL_AUTO, 0.0, 0.0, 0.0);
+        p[Sensitivity] = q31_of(sensitivity);
+        p[Age] = q31_of(age);
+        p[Bell] = p[Noise] = q31_of(1.0 - age);
+        const unsigned track = turn++ % 2;
+        probe_note(tracks[track], hot, track + 1, p, velocity, pitch, actual);
+        wurli::Voice cold{};
+        wurli::Shared empty{};
+        probe_note(cold, empty, track + 1, p, velocity, pitch, expected);
+        return std::any_of(std::begin(expected), std::end(expected), [](opxy::i32 v) { return v != 0; })
+            && same_samples(actual, expected, probe_blocks);
+    };
+    const auto word = wurli::tabs::PITCH[60 - 33];
+    check(matches(word, 32, 0.0, 0) && matches(word, 32, 0.73, 0)
+              && matches(word, 91, 0.73, 0) && matches(word, 32, 0.0, 0.8),
+          "shared strikes distinguish touch and apply each track's Age, Bell and Noise");
+    check(matches(word + 1, 73, 0.66, 0) && matches(word - 1, 73, 0.66, 0)
+              && matches(word + 1, 73, 0.66, 0.6) && matches(word + 2, 73, 0.66, 0),
+          "one-word pitch changes near table entries match cold strikes");
+    bool ok = true;
+    for (unsigned k = 0; k < 32; ++k)
+        ok &= matches(wurli::tabs::PITCH[k] + 1, 31 + k, 0.27, 0.1);
+    check(ok && matches(word + 1, 73, 0.66, 0),
+          "replaying a strike after 32 other keys matches a cold start");
+}
+
+void attack_continuation() {
+    // Compare the complete note, including changes after the first block,
+    // with a cold render. The variants share the same first sounding pitch.
+    auto play = [](wurli::Shared& shared, unsigned lead, bool bend, unsigned velocity,
+                   double speaker, Probe& out) {
+        wurli::Voice v{};
+        wurli::initialize(v, shared, 1);
+        wurli::note(v, shared, velocity);
+        wurli::start(v, shared, 1);
+        Params p;
+        fill_params(p, VEL_AUTO, 0.4, 0.51, speaker);
+        p[Bark] = q31_of(0.6);
+        p[Noise] = q31_of(0.75);
+        opxy::u32 pitch[opxy::block_frames];
+        for (unsigned b = 0; b < probe_blocks; ++b) {
+            if (b == 1) {
+                p[wurli::Speaker] = q31_of(0.9);
+                p[Bark] = 0;
+            }
+            for (unsigned i = 0; i < opxy::block_frames; ++i) {
+                const bool glide = b > 0 || (bend && i >= 32);
+                pitch[i] = b == 0 && i < lead ? 0u
+                    : wurli::tabs::PITCH[60 - 33] + (glide ? i * 12000u : 0u);
+            }
+            wurli::render(v, shared, 1, out + b * opxy::block_frames, p, pitch);
+        }
+    };
+    wurli::Shared warm{};
+    Probe actual, expected;
+    auto matches = [&](unsigned lead, bool bend, unsigned velocity, double speaker) {
+        wurli::Shared cold{};
+        play(cold, lead, bend, velocity, speaker, expected);
+        play(warm, lead, bend, velocity, speaker, actual);
+        return same_samples(actual, expected, probe_blocks);
+    };
+    check(matches(7, false, 61, 0) && matches(7, false, 61, 0)
+              && matches(7, true, 61, 0) && matches(7, true, 61, 0)
+              && matches(8, true, 61, 0) && matches(8, true, 99, 0)
+              && matches(8, true, 99, 0.7) && matches(7, false, 61, 0),
+          "repeated attacks preserve timing, in-block bends, velocity and live speaker history");
 }
 
 }  // namespace
@@ -1229,6 +1352,9 @@ int main() {
     retired_controls();
     aged_tuning();
     control_extremes();
+    stale_voice_and_restart();
+    strike_result_reuse();
+    attack_continuation();
 
     return failures == 0 ? 0 : 1;
 }

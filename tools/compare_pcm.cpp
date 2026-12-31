@@ -1,14 +1,13 @@
-// Build once per engine with -I<engine-root> -I<candidate>, the same SDK
-// includes and -std=c++17 -O3 -ffp-contract=off. The engine root supplies
-// engine.cpp and strike_tables.h; -I<candidate> supplies the pitch fixture for
-// pre-table b59e351. Redirect each run's raw Q31 stdout to a file, check both
-// exit codes, then compare the files with cmp.
+// Build once per engine with -I<engine-root>, the same SDK includes and
+// -std=c++17 -O3 -ffp-contract=off. The pitch fixture stays with this
+// harness even for pre-table b59e351. Redirect each run's raw Q31 stdout
+// to a file, check both exit codes, then compare the files with cmp.
 // Hammer, Attack and Stretch are retired at 50: both engines receive 50 by
 // default. --legacy-words keeps the former arbitrary words (including zero)
 // for the candidate over the identical schedule; its stream must still match
 // the centered run.
 #include <engine.cpp>
-#include <strike_tables.h>
+#include "pitches.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -217,9 +216,20 @@ int main(int argc, char** argv) {
         Patch p = normal;
         p[Sensitivity] = i32((step * 0x7fffffffLL + 50) / 100);
         for (unsigned v = 1; v <= 127; ++v)
-            strike(p, v, wurli::tabs::PITCH[(step + v) % 64]);
+            strike(p, v, keyboard_pitch[(step + v) % 64]);
     }
-    for (u32 word : wurli::tabs::PITCH) {
+    // Measured low notes and inherited track tuning. Exercise both sides
+    // of each exact lookup, including a delayed start and all pickup steps.
+    for (u32 word : {3374404u, 4251484u, 5055894u, 42537097u, 60602276u, 60602558u}) {
+        for (unsigned v = 1; v <= 127; ++v) {
+            Patch p = normal;
+            p[Pickup] = i32(((v % 101) * 0x7fffffffLL + 50) / 100);
+            strike(p, v, word, v % N);
+            p[Pickup] += p[Pickup] == full ? -1 : 1;
+            strike(p, v, word + (v & 1 ? 1 : -1));
+        }
+    }
+    for (u32 word : keyboard_pitch) {
         for (unsigned v = 1; v <= 127; ++v) {
             const auto original = strike(normal, v, word);
             Patch p = normal;

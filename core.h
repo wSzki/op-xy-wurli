@@ -9,6 +9,9 @@ namespace wurli {
 // tables (wurli_tables.h); a voice only carries state, plus the strike
 // coefficients staged from the note hook's velocity at note-on.
 struct Voice {
+    // initialize owns the lifecycle fields; the first pitched frame
+    // initializes the complete signal path, including on slot reuse.
+    static constexpr unsigned zeroed_bytes = 0;
     opxy::u32 mode_phase[5];       // per-mode phase, mod 2^32 = one cycle
     opxy::i32 mode_env[5];         // per-mode decay envelope, Q31
     opxy::u32 onset_count;         // samples since note start (ramp window)
@@ -38,7 +41,37 @@ struct Voice {
     opxy::i32 pickup_beta;         // Q30 pickup network pole
 };
 
-// Per-note data is compile-time constant (wurli_tables.h), so nothing is shared
-// between voices at runtime.
-struct Shared {};
+namespace tabs {
+struct Strike {
+    opxy::i32 env[5], noise;
+    opxy::u32 len, inc;
+    opxy::i32 weight, gain;
+};
+}
+
+// Two eight-note chords. Pitch zero cannot start a note, so a zeroed
+// entry never matches. Replace in insertion order, not on every hit.
+struct Shared {
+    struct Entry {
+        opxy::u32 pitch;
+        opxy::i32 sensitivity;
+        opxy::u8 velocity, midi;
+        tabs::Strike strike;
+    };
+    static constexpr unsigned capacity = 16;
+    Entry recent[capacity];
+    unsigned next;
+
+    // A hit restores both the audio and the state for the next block.
+    struct Attack {
+        opxy::u32 pitch[opxy::block_frames];
+        opxy::i32 controls[16];
+        opxy::u32 phase;
+        Voice after;
+        opxy::i32 audio[opxy::block_frames];
+    };
+    static constexpr unsigned attacks = 8;
+    Attack attack[attacks];
+    unsigned replace;
+};
 }

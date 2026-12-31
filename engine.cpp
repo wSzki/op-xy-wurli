@@ -73,24 +73,17 @@ inline void mode_increments(const Voice& voice, opxy::u32 word,
         inc[k] = pitch_product<24>(detuned, voice.upper_ratio[k - 1]);
 }
 
-// Reset every sound field; storage also begins zeroed but initialize() owns it.
-inline void clear_voice(Voice& voice) {
-    for (unsigned k = 0; k < MODE_COUNT; ++k) {
-        voice.mode_phase[k] = 0u;
-        voice.mode_env[k] = 0x7fffffff;
-    }
+// Only state read before its first update needs resetting. The strike sets
+// all five envelopes, coefficients, gain, noise and Bark before rendering.
+inline void reset_history(Voice& voice) {
+    for (auto& phase : voice.mode_phase) phase = 0u;
     voice.onset_count = 0u;
     voice.onset_phase = 0u;
-    voice.bark = 0;
     voice.pickup_w = 0;
     voice.pickup_s_prev = 0;
     voice.pickup_m_prev = 0x40000000;   // m = 1.0 in Q30
-    voice.net_r = 0;
-    voice.noise_env = 0;
-    voice.noise_remaining = 0u;
     voice.speaker_hpf = 0;
     voice.speaker_lpf = 0;
-    voice.midi = 0u;
     voice.tick = 0u;
 }
 
@@ -116,13 +109,38 @@ inline unsigned native_step(opxy::i32 word) {
 // start() has no pitch argument; later bends change phase, not this strike.
 // strike is latched by render at this onset: Auto keeps the note hook's
 // velocity (voice.vel_raw stays untouched), 1..127 fix the strike amount.
-inline void note_on(Voice& voice, opxy::u32 pitch0, opxy::Parameters p, unsigned choice) {
+inline void note_on(Voice& voice, Shared& shared, opxy::u32 pitch0, opxy::Parameters p, unsigned choice) {
     const unsigned strike = choice ? choice : voice.vel_raw;
     const unsigned index = grid_index(pitch0);
     const opxy::i32 sensitivity = choice ? CENTER : p[Sensitivity];
     // At full velocity the sensitivity correction is exactly zero.
-    const bool cached = index < 64 && strike != 0 && (sensitivity == CENTER || strike == 127);
+    const tabs::Strike* cached = nullptr;
     int midi = 33 + index;
+    if (strike && (sensitivity == CENTER || strike == 127)) {
+        if (index < 64) {
+            cached = &tabs::STRIKES[index][strike - 1];
+        } else if (pitch0 < tabs::PITCH[0]) {
+            // The lowest reed's calibration, but the played pitch's dwell and ramp.
+            for (unsigned i = 0; i < sizeof(tabs::BASS_PITCH) / sizeof(*tabs::BASS_PITCH); ++i) {
+                if (tabs::BASS_PITCH[i] == pitch0) {
+                    cached = &tabs::BASS_STRIKES[i][strike - 1];
+                    midi = 33;
+                    break;
+                }
+            }
+        }
+    }
+    // The reed and its unmodified excitation depend only on these three
+    // inputs. Apply Age, Bell, Noise, Balance, Drag and Pickup per voice.
+    if (!cached) {
+        for (const auto& entry : shared.recent) {
+            if (entry.pitch == pitch0 && entry.velocity == strike && entry.sensitivity == sensitivity) {
+                cached = &entry.strike;
+                midi = entry.midi;
+                break;
+            }
+        }
+    }
     double f0 = 0;
     if (!cached) {
         f0 = (double)pitch0 * (44100.0 / 4294967296.0);
@@ -133,7 +151,7 @@ inline void note_on(Voice& voice, opxy::u32 pitch0, opxy::Parameters p, unsigned
         }
     }
     const tabs::NoteData& nd = tabs::NOTE_DATA[midi - 33];
-    clear_voice(voice);
+    reset_history(voice);
     voice.midi = (opxy::u8)midi;
 
     // Age gives each reed a repeatable pitch offset (at most 14 cents).
@@ -144,7 +162,7 @@ inline void note_on(Voice& voice, opxy::u32 pitch0, opxy::Parameters p, unsigned
         voice.upper_ratio[k - 1] = nd.ratios_q24[k];
 
     if (cached) {
-        const tabs::Strike& s = tabs::STRIKES[index][strike - 1];
+        const auto& s = *cached;
         for (unsigned k = 0; k < MODE_COUNT; ++k) voice.mode_env[k] = s.env[k];
         voice.noise_env = s.noise;
         voice.onset_len_v = s.len;
@@ -164,6 +182,19 @@ inline void note_on(Voice& voice, opxy::u32 pitch0, opxy::Parameters p, unsigned
         }
         // The original gain interpolation uses the integer for unmodified strikes.
         excite(voice, nd, f0, v, log_curve, sensitivity == CENTER ? strike : (double)v * 127.0);
+        auto& entry = shared.recent[shared.next];
+        shared.next = (shared.next + 1) % Shared::capacity;
+        entry.pitch = pitch0;
+        entry.velocity = (opxy::u8)strike;
+        entry.sensitivity = sensitivity;
+        entry.midi = voice.midi;
+        auto& s = entry.strike;
+        for (unsigned k = 0; k < MODE_COUNT; ++k) s.env[k] = voice.mode_env[k];
+        s.noise = voice.noise_env;
+        s.len = voice.onset_len_v;
+        s.inc = voice.onset_inc_v;
+        s.weight = voice.onset_w_q31;
+        s.gain = voice.out_gain_q31;
     }
     if (p[Bell]) {
         // Boost only the upper modes. Reserve enough room for their worst
@@ -193,22 +224,21 @@ inline void note_on(Voice& voice, opxy::u32 pitch0, opxy::Parameters p, unsigned
     // so the per-sample coefficient is drag_c / fs. The strike scaling is
     // already inside the amplitude-bearing mode_env (A = A0 * E), whose square
     // the render loop applies the coefficient to; no extra factor belongs here.
-    const double dk = nd.drag_c / 44100.0;
-    voice.drag_k_q31 = (opxy::i32)(dk * 2147483648.0 + 0.5);
+    voice.drag_k_q31 = tabs::DRAG_BASE[midi - 33];
     voice.drag_k_q31 += opxy::q31::multiply(voice.drag_k_q31 * 2, p[Drag] - CENTER);
 
     // Pickup changes electrical loading, not the amplitude of the strike.
     // A closer pickup raises the corner frequency, favoring upper harmonics.
     voice.pickup_beta = tabs::BETA_Q30 + opxy::q31::multiply(tabs::BETA_Q30 / 2, p[Pickup] - CENTER);
-    voice.net_r = (opxy::i32)(2147483648.0 * 1073741824.0
-                              / (double)(1073741824 + voice.pickup_beta));
+    const unsigned pickup = native_step(p[Pickup]);
+    voice.net_r = pickup <= 100 ? tabs::PICKUP_R[pickup]
+        : (opxy::i32)(2147483648.0 * 1073741824.0 / (double)(1073741824 + voice.pickup_beta));
 }
 
 }  // namespace
 
 // Callbacks run serially per voice; owner is a stable nonzero voice ID.
 inline void initialize(Voice& voice, Shared&, opxy::u32) {
-    clear_voice(voice);
     voice.note_pending = 0u;
     voice.trem_phase = 0u;
     voice.active = 0u;
@@ -216,14 +246,13 @@ inline void initialize(Voice& voice, Shared&, opxy::u32) {
 }
 
 inline void start(Voice& voice, Shared&, opxy::u32) {
-    clear_voice(voice);
     voice.note_pending = 1u;
     voice.active = 1u;
 }
 
 // The optional note hook: the adapter calls it between initialize and start
 // with the note's raw velocity (1..127). Store only — note_on() consumes it
-// on the first render block, so clear_voice() must not reset it.
+// on the first pitched frame. Same-owner restarts keep tremolo phase.
 inline void note(Voice& voice, Shared&, opxy::u32 velocity) {
     voice.vel_raw = velocity > 127u ? 127u : (opxy::u8)velocity;
 }
@@ -432,26 +461,53 @@ inline void render_block(Voice& voice, opxy::Output output, opxy::Parameters par
     else
         render_samples<false, false, Driven>(voice, output, parameters, pitch, first);
 }
+
+// The first sounding pitch also rejects empty entries. Compare every
+// sample, including leading rests and bends within the block.
+inline bool matches(const Shared::Attack& a, const Voice& v, opxy::Parameters p,
+                    opxy::Pitch pitch, unsigned first) {
+    if (a.pitch[first] != pitch[first] || a.after.vel_raw != v.vel_raw || a.phase != v.trem_phase)
+        return false;
+    for (unsigned i = 0; i <= Pickup; ++i)
+        if (a.controls[i] != p[i]) return false;
+    for (unsigned i = 0; i < opxy::block_frames; ++i)
+        if (a.pitch[i] != pitch[i]) return false;
+    return true;
+}
+
 }  // namespace
 
-inline void render(Voice& voice, Shared&, opxy::u32, opxy::Output output,
+inline void render(Voice& voice, Shared& shared, opxy::u32, opxy::Output output,
                    opxy::Parameters parameters, opxy::Pitch pitch) {
     if (voice.active == 0u) {
         for (unsigned i = 0; i < opxy::block_frames; ++i) output[i] = 0;
         return;
     }
     unsigned first = 0;
+    Shared::Attack* save = nullptr;
     if (voice.note_pending != 0u) {
         while (first < opxy::block_frames && pitch[first] == 0u)
             output[first++] = 0;
         if (first == opxy::block_frames) return;
+        for (const auto& a : shared.attack) {
+            if (matches(a, voice, parameters, pitch, first)) {
+                voice = a.after;
+                for (unsigned i = 0; i < opxy::block_frames; ++i) output[i] = a.audio[i];
+                return;
+            }
+        }
+        save = &shared.attack[shared.replace];
+        shared.replace = (shared.replace + 1) % Shared::attacks;
+        save->phase = voice.trem_phase;
+        for (unsigned i = 0; i <= Pickup; ++i) save->controls[i] = parameters[i];
+        for (unsigned i = 0; i < opxy::block_frames; ++i) save->pitch[i] = pitch[i];
         // Latch the strike velocity once for this note, from the Velocity
         // control as the SDK quantizes an enum: at 128 choices the word's
         // top 8 bits select the choice (0 = Auto keeps the note hook's
         // velocity; 1..127 fix the strike). vel_raw is not overwritten.
         const opxy::u32 choice =
             static_cast<opxy::u32>(parameters[Velocity] < 0 ? 0 : parameters[Velocity]) >> 24;
-        note_on(voice, pitch[first], parameters, choice);
+        note_on(voice, shared, pitch[first], parameters, choice);
         voice.bark = parameters[Bark];
         voice.note_pending = 0u;
     }
@@ -461,6 +517,10 @@ inline void render(Voice& voice, Shared&, opxy::u32, opxy::Output output,
         voice.bark = parameters[Bark];
     } else {
         render_block<false>(voice, output, parameters, pitch, first);
+    }
+    if (save) {
+        save->after = voice;
+        for (unsigned i = 0; i < opxy::block_frames; ++i) save->audio[i] = output[i];
     }
 }
 }  // namespace wurli

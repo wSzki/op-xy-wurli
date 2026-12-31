@@ -1,5 +1,6 @@
 #include <engine.cpp>
-#include <strike_tables.h>
+#include "pitches.h"
+#include <type_traits>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -26,7 +27,7 @@ i32 audio[notes * span][opxy::block_frames];
 
 i32 q31(double x) { return static_cast<i32>(x * 2147483648.0); }
 
-enum Scenario { Default, Sensitive, OffGrid };
+enum Scenario { Default, Sensitive, OffGrid, Repeated };
 void prepare(Scenario scenario) {
     const bool offGrid = scenario == OffGrid;
     // Auto velocity, in saved order (main bank, then Shift). Native full decay.
@@ -39,15 +40,16 @@ void prepare(Scenario scenario) {
     for (unsigned n = 0; n < notes; ++n) {
         Input& in = inputs[n];
         std::copy(params, params + 16, in.params);
-        if (scenario == Sensitive) in.params[wurli::Sensitivity] = (52LL * 0x7fffffff + 50) / 100;
-        // Visit each reed four times with different touches. Hold pitch throughout.
-        const int midi = 33 + (37 * n) % 64;
+        if (scenario == Sensitive || scenario == Repeated)
+            in.params[wurli::Sensitivity] = (52LL * 0x7fffffff + 50) / 100;
+        // Repeat the same eight touches or visit every reed four times.
+        const int midi = scenario == Repeated ? 57 + n % 8 : 33 + (37 * n) % 64;
         const double bend = offGrid ? ((n & 1) ? .273 : -.183) : 0.0;
         const double hz = 440.0 * std::exp2((midi - 69 + bend) / 12.0);
-        std::fill_n(in.pitch, opxy::block_frames, offGrid ? u32(hz * (4294967296.0 / 44100.0) + .5) : wurli::tabs::PITCH[midi-33]);
+        std::fill_n(in.pitch, opxy::block_frames, offGrid ? u32(hz * (4294967296.0 / 44100.0) + .5) : keyboard_pitch[midi-33]);
         wurli::Voice v = {};
         wurli::initialize(v, shared, n + 1);
-        wurli::note(v, shared, 1 + (53 * n) % 127);
+        wurli::note(v, shared, scenario == Repeated ? 80 : 1 + (53 * n) % 127);
         wurli::start(v, shared, n + 1);
         in.pending = v;
         i32 discard[opxy::block_frames];
@@ -57,6 +59,15 @@ void prepare(Scenario scenario) {
         }
         in.held = v;
     }
+}
+
+// Time the same work on either side of the introduction of Shared strikes.
+template<class Setup>
+void strike(Setup setup, wurli::Voice& voice, const Input& in) {
+    if constexpr (std::is_invocable_v<Setup, wurli::Voice&, wurli::Shared&, u32, const i32*, unsigned>)
+        setup(voice, shared, in.pitch[0], in.params, 0);
+    else
+        setup(voice, in.pitch[0], in.params, 0);
 }
 
 double measure(Phase phase, u32& digest) {
@@ -72,8 +83,7 @@ double measure(Phase phase, u32& digest) {
     std::atomic_signal_fence(std::memory_order_seq_cst);
     if (phase == Strike) {
         for (unsigned n = 0; n < notes; ++n) {
-            const Input& in = inputs[n];
-            wurli::note_on(voices[n], in.pitch[0], in.params, 0); // Auto
+            strike(wurli::note_on, voices[n], inputs[n]);
         }
     } else {
         for (unsigned n = 0; n < notes; ++n) {
@@ -105,8 +115,9 @@ double measure(Phase phase, u32& digest) {
 int main() {
     std::printf("Host median of %u batches x %u notes; block indices start at zero\n", repeats, notes);
     const char* labels[] = {"note_on only", "first [0]", "attack [1..9]", "sustain [96..104]"};
-    const char* scenarios[] = {"stock pitch / default", "stock pitch / Vel Sens 52", "off-grid / non-default"};
-    for (Scenario scenario : {Default, Sensitive, OffGrid}) {
+    const char* scenarios[] = {"stock pitch / default", "stock pitch / Vel Sens 52",
+                              "off-grid / non-default", "repeated chord / Vel Sens 52"};
+    for (Scenario scenario : {Default, Sensitive, OffGrid, Repeated}) {
         prepare(scenario);
         double samples[Count][repeats];
         u32 digests[Count] = {};
