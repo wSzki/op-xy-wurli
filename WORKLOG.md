@@ -149,6 +149,31 @@ first and repeated chords with `python sdk.py profile late --watch 300`.
 Record worst block, late, repeated, dropped and governor counts.
 No hardware measurement or installation was made.
 
+### Open experiment: quiet reed tails at −90 dB
+
+Can older notes free enough CPU for the next chord? The [release
+comparison](#isolating-the-track-envelope) makes this worth testing.
+It does not show how much work the upper modes cost. Expect no relief
+on a first strike from silence if the attack stays intact.
+
+Test separately against `1e095b3`. The current engine skips trailing
+modes only when their envelopes reach exactly zero. Always keep the
+fundamental. Preserve all upper modes for the first 15 ms, then fade out
+each one below −90 dB relative to **that note’s initial
+fundamental amplitude**. Skip its oscillator once the fade ends. Do not
+shorten the track release, change voice allocation or reduce velocity resolution.
+
+Compare sustained CPU and worst block time on the OP-XY. Count late,
+repeated and dropped blocks on rapid retriggers, long releases and layered
+tracks. Use isolated first strikes as a control. Repeat the sequencer
+matrix and check for new affected attacks, including at the fade boundary.
+
+This would break bit-exact parity. The threshold applies before the
+nonlinear pickup, not to the final output. Measure the output difference
+after the pickup and speaker across keys, velocities and chords. Require
+a measured benefit and listening approval before adoption. Neither CPU
+savings nor inaudibility has been established.
+
 ### Attack investigation and test plan
 
 The reference for this work is `ee3b5aa` on `perf/wurli-fixed-strike`.
