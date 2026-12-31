@@ -2,6 +2,12 @@
 
 ## 2026-12-31
 
+### Optimization priorities
+
+The [optimization roadmap](OPTIMIZATION_ROADMAP.md) separates first
+strikes from release overlap. Measure both on the OP-XY before changing
+the sound. Keep bit-exact trials separate from latency and listening tests.
+
 ### Attack results
 
 In timed emu-xy playback, the number of scheduled attacks with repeated

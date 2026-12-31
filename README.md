@@ -60,7 +60,7 @@ It reuses a block only if the full pitch sequence, controls, touch and starting 
 The next block responds to bends and live controls as usual. This does not shorten releases or limit polyphony.
 
 New combinations of notes and settings can still crackle. The biggest improvement is on repeated sequencer chords.
-See the [attack measurements](WORKLOG.md#attack-results) for the remaining cases and the limits of the emulator results.
+See the [attack measurements](WORKLOG.md#attack-results) for the remaining cases and the limits of the emulator results. See the [optimization roadmap](OPTIMIZATION_ROADMAP.md) for proposed experiments and acceptance criteria.
 
 ## Build
 
