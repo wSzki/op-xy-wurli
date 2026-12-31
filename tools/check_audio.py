@@ -103,6 +103,72 @@ def jump_mask(delta, tile=TILE):
     return (groups >= limit[:, None, :]).reshape(-1, 2)[:len(delta)]
 
 
+ATTACK = round(.055 * RATE)
+
+
+def attack_spans(audio, origin, onsets):
+    """Absolute guest frames, half-open intervals. No note-edge guards."""
+    onsets = sorted(set(onsets))
+    if not onsets or onsets[0] < origin or onsets[-1] + ATTACK > origin + len(audio):
+        raise ValueError("recording does not cover every onset window")
+    start = max(origin, onsets[0] - BLOCK)
+    x = audio[start - origin:]
+    signed = np.diff(x, axis=0, prepend=x[:1].astype(np.int64))
+    copies, soft, jumps = [], [], []
+    affected = set()
+
+    def event(a, b):
+        lo, hi = start + int(a), start + int(b)
+        return {"start": lo, "end": hi, "frames": hi-lo,
+                "onsets": [t for t in onsets if lo < t + ATTACK and hi > t]}
+
+    for i, j in runs((x[BLOCK:] == x[:-BLOCK]).all(axis=1), 4):
+        a, b = i + BLOCK, j + BLOCK
+        spread = int(np.ptp(x[i:j].astype(np.int64), axis=0).max())
+        if not spread or start + b <= onsets[0]:
+            continue
+        hit = event(a, b)
+        hit.update(kind="full" if j-i >= BLOCK else "partial", variation=spread,
+                   entry=signed[a].tolist(), exit=signed[b].tolist() if b < len(x) else None)
+        if spread > 214748:
+            copies.append(hit)
+            affected.update(hit["onsets"])
+        else:
+            soft.append(hit)
+    for a, b in runs(jump_mask(np.abs(signed)).any(axis=1)):
+        if start + b <= onsets[0]:
+            continue
+        hit = event(a, b)
+        hit["max_step_fs"] = int(np.abs(signed[a:b]).max()) / FS
+        jumps.append(hit)
+    return {"expected": len(onsets), "affected": len(affected), "onsets": onsets,
+            "affected_onsets": sorted(affected), "copies": copies, "low_level": soft,
+            "jumps": jumps, "unassigned_copies": sum(not c["onsets"] for c in copies)}
+
+
+def analyze_steps(audio, end, play, steps):
+    if not steps or len(set(steps)) != len(steps) or any(not 1 <= s <= 16 for s in steps):
+        raise ValueError("expected distinct steps in 1..16")
+    origin = end - len(audio)
+    if play < origin or play < 0 or play + 8 * RATE > end:
+        raise ValueError("recording does not cover four loops")
+    onsets = [play + round((16*loop+s-1)*RATE/8) for loop in range(4) for s in sorted(steps)]
+    x = audio[play-origin:]
+    if not np.ptp(x.astype(np.int64), axis=0).any():
+        raise ValueError("silent or constant performance")
+    attacks = attack_spans(audio[max(0, play-origin-BLOCK):], max(origin, play-BLOCK), onsets)
+    bad = set(attacks["affected_onsets"])
+    rapid = [t for i,t in enumerate(onsets) if i and t-onsets[i-1] <= math.ceil(RATE/8)]
+    attacks["first"] = int(onsets[0] in bad)
+    attacks["rapid"] = {"expected": len(rapid), "affected": len(bad.intersection(rapid))}
+    attacks["spaced"] = {"expected": len(onsets)-len(rapid), "affected": len(bad.difference(rapid))}
+    attacks["silent_windows"] = [t for t in onsets
+                                 if not np.ptp(audio[t-origin:t-origin+ATTACK].astype(np.int64), axis=0).any()]
+    return {"attacks": attacks, "recording_start_s": origin/RATE, "recording_end_s": end/RATE,
+            "peak_fs": int(np.abs(x, dtype=np.int64).max())/FS,
+            "rail_samples_lr": ((x == -FS) | (x == FS-1)).sum(axis=0).tolist()}
+
+
 def analyze(audio, events, end):
     first = next(t for t, _, on in events if on)
     origin = end - len(audio)
@@ -176,6 +242,7 @@ def analyze(audio, events, end):
         return result
 
     return {"recording_start_s": origin / RATE, "recording_end_s": end / RATE,
+            "attacks": attack_spans(audio, origin, [t for t, _, on in events if on]),
             "analysis_start_s": start / RATE,
             "interpretation": "Candidates, not proof of dropouts or clipping. Guest times assume end alignment. "
                               "Frame indices relative to analysis start. Runs counted at start; up to six strongest shown.",
@@ -247,24 +314,85 @@ def selftest():
         pass
     else:
         raise AssertionError("truncated WAV accepted")
+    onset = 16*RATE
+    clean_usb = x.copy()
+    clean_usb[base+200:base+237] = x[base+136:base+173]
+    usb = analyze(clean_usb, notes(["16000ms usb midi 90 3c 7f", "16000ms usb midi 90 40 40"]), end)
+    require(usb["attacks"]["expected"] == 1 and usb["attacks"]["affected"] == 1 and
+            any(c["start"] == onset+200 and c["frames"] == 37 for c in usb["attacks"]["copies"])
+            and usb["all"]["repeat64"]["count"] == 1, "USB partial plus original full repeat")
+    tone = (np.sin(np.arange(8*RATE+BLOCK)[:, None] * np.array([.073, .049])) * FS * .3).astype("<i4")
+    play = RATE
+    def score(y):
+        return analyze_steps(y, 9*RATE, play, [1,2,9,10])["attacks"]
+
+    clean_steps = score(tone)
+    require(not clean_steps["copies"] and not clean_steps["jumps"] and
+            clean_steps["onsets"][5] == play + round(17*RATE/8), "clean / fractional steps")
+    pos = BLOCK + 300
+    for length in (3,4,37,56,64):
+        y = tone.copy()
+        y[pos:pos+length] = y[pos-BLOCK:pos-BLOCK+length]
+        result = score(y)
+        require([(c["start"], c["frames"]) for c in result["copies"]] ==
+                ([(play+300, length)] if length >= 4 else []), f"copy {length}")
+        if length == 37:
+            usb = analyze(y, notes(["1000ms usb midi 90 3c 7f", "1000ms usb midi 90 40 40"]), 9*RATE)
+            require(not usb["all"]["repeat64"]["count"] and usb["attacks"]["affected"] == 1,
+                    "partial copy missed by full-block detector")
+            y[pos+100:pos+110] = y[pos+36:pos+46]
+            result = score(y)
+            require(len(result["copies"]) == 2 and result["affected"] == 1, "unique attacks")
+            y[:,1] = tone[:,1]
+            require(not score(y)["copies"], "channel mismatch")
+    y = tone.copy()
+    cross = BLOCK + ATTACK - 2
+    y[cross:cross+4] = y[cross-BLOCK:cross-BLOCK+4]
+    require(score(y)["affected"] == 1, "window crossing")
+    quiet = y // 100000
+    require(not score(quiet)["copies"] and score(quiet)["low_level"], "soft copy")
+    y = np.full_like(tone, -FS)
+    y[pos:] = FS-1
+    result = score(y)
+    require(not result["copies"] and result["jumps"][0]["max_step_fs"] > 1.99, "hard step")
+    for invalid in (np.zeros_like(tone), np.ones_like(tone), tone[BLOCK+1:]):
+        try:
+            score(invalid)
+        except ValueError:
+            continue
+        raise AssertionError("silence, DC or short capture accepted")
     print(f"PASS: slope tiles {passing}; selected {TILE}; MIDI guards, overlaps, lag-64, silence, DC, jumps, rails, PCM")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--selftest", action="store_true")
-    parser.add_argument("wav_path", nargs="?")
-    parser.add_argument("scenario_path", nargs="?", type=Path)
-    parser.add_argument("guest_end_seconds", nargs="?")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--selftest", action="store_true")
+    mode.add_argument("--steps")
+    parser.add_argument("--play-ms", type=int)
+    parser.add_argument("inputs", nargs="*")
     args = parser.parse_args()
     if args.selftest:
+        if args.inputs or args.play_ms is not None:
+            parser.error("--selftest takes no inputs")
         selftest()
         return
-    if not all((args.wav_path, args.scenario_path, args.guest_end_seconds)):
-        parser.error("expected wav_path scenario_path guest_end_seconds or --selftest")
-    with args.scenario_path.open(encoding="utf-8") as scenario:
-        events = notes(scenario)
-    report = analyze(pcm(args.wav_path), events, round(Decimal(args.guest_end_seconds) * RATE))
+    try:
+        if args.steps is not None:
+            if len(args.inputs) != 2 or args.play_ms is None or not re.fullmatch(r"\d+(,\d+)*", args.steps):
+                parser.error("expected --steps 1,9,10 --play-ms MS WAV END_SECONDS")
+            wav, seconds = args.inputs
+            steps = list(map(int, args.steps.split(",")))
+            report = analyze_steps(pcm(wav), round(Decimal(seconds)*RATE),
+                                   round(args.play_ms*RATE/1000), steps)
+        else:
+            if len(args.inputs) != 3 or args.play_ms is not None:
+                parser.error("expected WAV SCENARIO END_SECONDS")
+            wav, scenario, seconds = args.inputs
+            events = notes(Path(scenario).read_text(encoding="utf-8").splitlines())
+            report = analyze(pcm(wav), events, round(Decimal(seconds)*RATE))
+    except (ValueError, OSError, ArithmeticError, wave.Error, EOFError) as error:
+        parser.error(str(error))
     print(json.dumps(report, indent=2))
 
 
