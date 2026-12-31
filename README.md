@@ -51,15 +51,16 @@ Use the track envelope for release and track volume for loudness.
 
 ## How strikes work
 
-Wurli stores the initial reed response for 127 velocities at 64 exact OP-XY pitches (MIDI 33–96).
+Wurli stores the initial reed response for 127 velocities at 67 exact OP-XY pitches (MIDI 25, 29, 32 and 33–96).
 It uses that response for fixed strikes and for Auto at Vel Sens 50 or maximum strike velocity.
 At other sensitivities it looks up the touch curve for each native setting and velocity, then applies the reed’s own response.
 It calculates intermediate sensitivity values directly and never rounds a pitch or adjusted velocity to fit a table.
-Later bends change the pitch without striking the reed again.
-Both paths use the same prefiltered hammer noise per reed. Wurli still applies the noise level and envelope as you play.
+Wurli also remembers 16 calculated strikes and the first 64-frame block of eight recent notes.
+It reuses a block only if the full pitch sequence, controls, touch and starting tremolo phase match.
+The next block responds to bends and live controls as usual. This does not shorten releases or limit polyphony.
 
-Dense chords can still crackle, particularly with non-default Vel Sens, very low notes or several tracks striking together.
-See the [attack investigation and test plan](WORKLOG.md#attack-investigation-and-test-plan) for the track comparison and the limits of the emulator results.
+New combinations of notes and settings can still crackle. The biggest improvement is on repeated sequencer chords.
+See the [attack measurements](WORKLOG.md#attack-results) for the remaining cases and the limits of the emulator results.
 
 ## Build
 
@@ -90,15 +91,15 @@ c++ -std=c++17 -ffp-contract=off -I"$SDK/sdk/include" tools/gen_strikes.cpp -o "
 
 ## Compare host audio
 
-Compare against the previous engine with Hammer, Attack and Stretch at 50.
-Run the new engine again with old values in those slots. Both comparisons should match byte for byte.
+Compare against the branch before attack reuse. Run the new engine again with old values
+in the three retired slots. Both comparisons should match byte for byte.
 
 ```sh
 (
   set -e
   SDK=../open-xy
   tmp=$(mktemp -d)
-  ref=51959be74dd3be44b6c256c6bb7f3eeca07a5d23
+  ref=ee3b5aa5bd35236c903855b7a1669c6867a74860
   git archive --prefix=reference/ "$ref" | tar -xf - -C "$tmp"
   for version in reference current; do
     root=.
@@ -120,6 +121,21 @@ Direct MIDI input discards velocity.
 
 Auto uses 127 without the velocity hook. Keys stay at rest in the browser.
 The workbench preview omits the native +6 dB boost.
+
+For the internal sequencer, use a fresh card for each of `tests/mt44r.txt`
+(inherited track settings), `tests/mt44neutral.txt` (Wurli Default) and
+`tests/mt3311rpitch.txt` (four tracks with altered pitch). They assume the
+same trio machine order, an empty pattern at 120 BPM and transport start
+at 30 seconds. Check the screen for Wurli before scoring. Capture stereo
+32-bit PCM at 44.1 kHz to guest second 38. With NumPy installed:
+
+```sh
+python3 tools/check_audio.py --selftest
+python3 tools/check_audio.py --steps 1,9,10 --play-ms 30000 audio.wav 38
+```
+
+`attacks.affected` counts scheduled chord starts with a detected repeat,
+not individual keys. Check `silent_windows`, `jumps` and `low_level` separately.
 
 See [WORKLOG.md](WORKLOG.md) for host and emulator measurements. Neither establishes that the OP-XY hardware can meet audio deadlines.
 

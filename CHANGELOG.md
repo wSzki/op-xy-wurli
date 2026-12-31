@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reuse matching attacks to reduce crackles on repeated sequencer chords. Low notes and changes to Vel Sens also need less work in the tested patterns. The first chord with new settings can still crackle.
 - Fix Hammer, Attack and Stretch at 50. Their Shift positions are inactive. Older sounds that changed these controls now use the centered sound.
 - Keep Vel Sens adjustable in Auto and precompute the touch curve for all 101 settings and 127 velocities. Fixed strikes still bypass Vel Sens.
 

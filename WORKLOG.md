@@ -2,6 +2,153 @@
 
 ## 2026-12-31
 
+### Attack results
+
+In timed emu-xy playback, the number of scheduled attacks with repeated
+audio fell from **46 to 2 out of 836**. Both remaining cases were the
+first chord of a 3+3+1+1 pattern with altered pitch. Neither the result
+nor the CPU estimate below establishes a hardware deadline.
+
+#### What changed
+
+Precompute drag and pickup coefficients at exact settings. Keep the
+continuous calculation between steps. Initialize signal history once,
+on the first pitched sample. New owners reset the tremolo phase. Restarts
+keep it. Three more exact pitch words use the lowest reed's calibration
+at the played frequency, not a pitch clamped to MIDI 33.
+
+Keep 16 calculated responses keyed by pitch word, strike velocity and
+effective sensitivity. Apply the other controls after lookup. In a
+separate eight-entry store, keep the first sounding block and the complete
+voice state after it. Check every pitch and control word, velocity and
+initial tremolo phase before reuse. A miss renders normally. Subsequent
+blocks always run the live engine. No allocator, release or voice limit
+changed. The trio build adds 17,500 initialized bytes and 6,600 shared
+bytes. Voice storage stays at 140 bytes per slot.
+
+#### Timed comparison
+
+OP-XY 1.2.1, staging `ab8dcf00` plus trio `b47c8b6d`, OneZeroOne
+`9220341`, Chance `1ed7637`, profiling off. Same layout, fresh cards,
+50 ns fine quantum, 2 ms load samples. The reference was `ee3b5aa`.
+Its rebuilt OS and content matched the previous reference, so 17 of
+its captures were reused and 33 recorded again. Both new columns used
+50 fresh captures each. The final independent OS rebuild matched
+`8c7e35dccae05ce1b3798317bec8474b3bb3b7def1d2ea484805fa61e819ee4d`.
+
+| Pattern | Starts | Reference | Through strike reuse | With first-block reuse |
+| --- | ---: | ---: | ---: | ---: |
+| Rapid 4+4 | 12 | 4 | 4 | 0 |
+| Offset 4+4 | 24 | 4 | 4 | 0 |
+| Rapid 3+3 | 12 | 3 | 3 | 0 |
+| Altered pitch 2+2+1+1 | 12 | 7 | 4 | 0 |
+| Altered pitch 3+3+1+1, rapid | 12 | 12 | 5 | 1 |
+| Altered pitch 3+3+1+1, spaced | 8 | 8 | 1 | 1 |
+| Vel Sens 52 | 16 | 4 | 0 | 0 |
+| Wide bass chord | 16 | 4 | 0 | 0 |
+| Other 40 sequencer patterns | 540 | 0 | 0 | 0 |
+| USB strikes and stress | 184 | 0 | 0 | 0 |
+
+Compare affected onset sets, not only totals. No previously clean onset
+crossed the detection threshold. Both residual attacks contained runs
+of 56 and 7 stereo frames matching the audio 64 frames earlier. Detected
+jumps fell from 47 to zero. No silent attack windows, held-note gaps or
+rail samples were detected in the candidate. The two USB runs applied
+86 and 640 note-ons. Simultaneous note-ons count as one attack.
+
+`tools/check_audio.py` separates matches with a peak-to-peak span of
+214,748 Q31 units or less. There were 62 such runs before and 63 after.
+The extra four-frame match in USB stress was outside the attack windows
+and spanned 3,582 units. This is not a listening threshold.
+
+#### Voice handoff
+
+Snapshots of the unmodified reference at 31,135 ms showed eight old
+owners in `mt44r`. At 31,136 ms all nine slots were occupied: one new
+owner used the spare, and seven replacements waited. At 31,138 ms
+all eight new owners held slots alongside one old owner. Neither the
+Default-preset 4+4 nor the inherited 2+2 control showed pending owners
+at the sampled points. In 2+2, four old and four new owners fit together.
+These are snapshots, not a count of renders per interrupt.
+
+#### Isolating the track envelope
+
+Outside the 50-case matrix, repeat `tests/mt44r.txt` with identical
+navigation on all passes. Before entering the notes, open M2 (Amp)
+on track 2, select track 1 on the same page, then return to M1.
+Change only encoder 4 on each Amp page. Screens confirmed the release
+shapes. This is the stock track envelope, **not Wurli Decay**.
+
+| Both tracks | Reference | With both caches |
+| --- | ---: | ---: |
+| Short release (encoder +160) | 0/12 | 0/12 |
+| Inherited release (no turn) | 4/12 | 0/12 |
+| Long release (encoder −160) | 11/12 | 1/12 |
+
+With short release the reference reused owners 1–8 and no replacements
+waited at the sampled retrigger. With long release all nine slots were
+occupied before it. Four replacements waited at 31,138 ms. Programming
+notes can still ring at transport start, so a first chord is not proof
+that the pool or either cache was empty.
+
+In separate 4+4 comparisons, setting BAR length to 41 on both tracks,
+enabling the ladder filter or LFO on track 2, or locking track 2
+Speaker on step 10 each left 4/12 affected on the reference and 0/12
+afterward. Changing the note keys in the rapid 3+3+1+1 pattern still
+gave 12/12 and 1/12 respectively. Release overlap is a reproducible
+factor here, not a diagnosis of every project or a reason to shorten
+any saved envelope.
+
+#### Sound and cost
+
+`tools/compare_pcm.cpp` produced identical bytes for 63,534 strikes
+(69,813,248 mono Q31 frames) against `ee3b5aa`, including the run with
+legacy words. The centered comparison also matched `51959be` and
+`b59e351`. Host callback tests compare a warm note with cold output
+through in-block bends, delayed pitch, different accents, eviction,
+speaker changes, dirty slot reuse and restarts.
+
+Arm64 host medians, 11 batches of 256 notes, nanoseconds per operation.
+The repeated case cycles eight fixed touches at Vel Sens 52. Other
+rows vary touches. Setup is timed separately, not added to block zero.
+
+| Case | Setup before / after | Block 0 | Blocks 1–9, each | Blocks 96–104, each |
+| --- | ---: | ---: | ---: | ---: |
+| Default | 24.7 / 31.1 | 1,967 / 1,960 | 1,808 / 1,827 | 1,518 / 1,536 |
+| Vel Sens 52 | 83.2 / 86.6 | 2,018 / 2,028 | 1,812 / 1,832 | 1,526 / 1,567 |
+| Off-grid, changed controls | 98.5 / 102.9 | 2,580 / 2,589 | 2,352 / 2,365 | 2,037 / 2,044 |
+| Repeated chord | 45.4 / 12.0 | 1,967 / 32 | 1,796 / 1,801 | 1,536 / 1,557 |
+
+The gain is concentrated in matching attacks. Misses can cost more.
+Sustain did not get cheaper. The SDK host estimate was about 22,200
+instructions per voice block at the heaviest setting, above 15,000.
+
+#### Alternatives tested
+
+On the four patterns rapid 4+4, rapid 3+3+1+1 with altered pitch,
+Vel Sens 52 and wide bass, the reference flagged 24 of 56 starts.
+Coefficients alone flagged 20, adding the reset change flagged 20,
+and adding bass coverage flagged 16. The reset change removed redundant
+work but did not earn a separate timing claim.
+
+- Caching five phase increments on the reference still flagged 24.
+  The Blackfin undriven render grew from 4,868 to 5,064 bytes and
+  static SP/FP references rose from 130 to 161. These are not cycle
+  counts. Keep the original loop and per-sample bends.
+- Reusing eight whole first blocks alone flagged 9. The combined
+  version flagged 1. Do not reuse decoded Shift rows in the machine:
+  only the SDK can distinguish a retained row from an incoming lock.
+- SDK `fast_helpers` alone flagged 24. `output_slack` alone flagged
+  zero but adds one block of latency when armed and saves no CPU.
+  Neither ships here. Emulator timing cannot qualify hardware cache
+  placement. No governor or release-floor change was made.
+
+Do not discard quiet harmonics on this evidence. On a matching
+profiling build, compare the affected and clean solo tracks, then the
+first and repeated chords with `python sdk.py profile late --watch 300`.
+Record worst block, late, repeated, dropped and governor counts.
+No hardware measurement or installation was made.
+
 ### Attack investigation and test plan
 
 The reference for this work is `ee3b5aa` on `perf/wurli-fixed-strike`.
