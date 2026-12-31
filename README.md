@@ -59,6 +59,7 @@ Later bends change the pitch without striking the reed again.
 Both paths use the same prefiltered hammer noise per reed. Wurli still applies the noise level and envelope as you play.
 
 Dense chords can still crackle, particularly with non-default Vel Sens, very low notes or several tracks striking together.
+See the [attack investigation and test plan](WORKLOG.md#attack-investigation-and-test-plan) for the track comparison and the limits of the emulator results.
 
 ## Build
 

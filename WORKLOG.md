@@ -1,5 +1,88 @@
 # Wurli worklog
 
+## 2026-12-31
+
+### Attack investigation and test plan
+
+The reference for this work is `ee3b5aa` on `perf/wurli-fixed-strike`.
+Keep Hammer, Attack and Stretch at 50. Preserve Auto, all 127 strike
+velocities, independent chord accents, adjustable Vel Sens, eight shared
+voices, all five reed modes and exact pitch words. Do not shorten releases
+or change the pickup, speaker history or voice-stealing policy.
+
+#### Why track settings matter
+
+In the earlier internal sequencer captures, program the chord on steps
+1, 9 and 10 at 120 BPM and play four loops. Compare engine selection
+with loading Wurli Default on each track. Exclude the programming notes.
+The eight-note cases below matched on recorded pitch, onset offset,
+velocity, strike controls and sampled excitation fields, ignoring note order.
+
+| Case | Stock owner IDs on steps 1 / 9 / 10 | Attacks with repeated audio |
+| --- | --- | ---: |
+| One track, eight notes (`mt8r`) | 1–8 / 1–8 / 1–8 | 0/12 |
+| Two tracks, Default (`mt44neutral`) | 1–8 / 1–8 / 1–8 | 0/12 |
+| Two tracks, inherited settings (`mt44r`) | 1–8 / 1–8 / 9–16 | 4/12 |
+| Two tracks, three notes each (`mt33r`) | 1–6 / 1–6 / 7–12 | 3/12 |
+| Two tracks, two notes each (`mt22r`) | 1–4 / 1–4 / 5–8 | 0/12 |
+
+The four failures in `mt44r` all fell on step 10. Owner IDs identify
+stock handles, not simultaneous DSP voices. The probes and audio came
+from separate runs. Turnover alone does not predict failure. Loading a
+preset changes several settings at once. Neither result explains the
+reported solo-track fault on hardware.
+
+There are two other failure patterns. At MIDI 75, pitch words 60602276
+and 60602558 miss the exact table entry 60602264. The split 3+3+1+1
+case with altered pitch failed on 12/12 attacks, versus 0/12 at Default.
+At Vel Sens 52, all four remaining failures in the mixed-velocity case
+were eight-note chords at velocity 80. The same notes at 127 passed.
+At 127 the sensitivity correction vanishes. Passing a test that edits
+a retired control is not evidence of a faster engine.
+
+#### Experiments in order
+
+1. Compare identical patterns while varying gate length, amp release,
+   filter, modulation, pitch and locks separately. Correlate starts,
+   render calls, releases, fades, steals and pending slots with the audio.
+2. Remove two software double divisions that remain on table hits.
+   Precompute 64 drag bases and 101 pickup reciprocals (660 bytes).
+   Keep continuous Pickup exact. Check redundant clearing separately on
+   new owners, same-owner restarts and delayed first pitch.
+3. Cover measured bass pitches without substituting the edge reed's pitch.
+   Try bounded reuse of exact strike results before mutable controls.
+   Test cold misses, hits, eviction, collisions and alternating tracks.
+4. Compare generated Blackfin loops, spills and code size. Test increment
+   reuse without losing per-sample bends or silent-mode phase. Consider
+   Shift decoding separately in the SDK: lock handles can refer to a
+   previously read row. Do not edit generated adapters.
+5. Test whether the first block can be reused without copying stale
+   pickup, tremolo or filter state. Reject any discontinuity or loss of
+   automation. Account for memory traffic and misses, not just hits.
+6. Evaluate SDK helpers and memory placement independently. One block of
+   output slack adds about 1.45 ms at 44.1 kHz and saves no computation.
+   A governor changes voice cutting. Neither counts as a faster engine.
+7. Consider perceptual changes only after measuring a remaining shortfall
+   and obtaining listening approval. A reed envelope below −90 dB is not
+   proof of inaudibility after the nonlinear pickup or across a chord.
+   There is no measured CPU saving for truncating those tails.
+
+#### Acceptance
+
+Compare raw Q31 audio against the reference, including legacy words,
+unequal accents, fixed velocity, continuous controls, bends and restarts.
+Check state invariants as well as audio. Measure setup, first block,
+attack and sustain separately. Repeat the sequencer matrix, including
+wide bass, velocity 32/80/127, delayed and reversed patterns, split and
+neutral tracks, plus both USB stress cases. Reject new damaged attacks.
+
+Count affected onsets, not samples. Check for runs of at least four
+varying stereo frames repeated exactly 64 frames later, including the
+first 55 ms of each attack. Align to the transport, not boot time.
+Host timings and sampled emulator load cannot establish device deadlines.
+Only a matching profiling build on the OP-XY can establish late, absorbed,
+repeated or dropped blocks, worst block time and governor cuts.
+
 ## 2026-12-30
 
 ### Fixed strike controls
