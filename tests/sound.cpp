@@ -728,6 +728,31 @@ void independent_tremolo() {
     check(exact, "interleaved voices retain independent tremolo through locks and restarts");
 }
 
+// Compare the actual initial amplitudes, including pitches that take the
+// exceptional fundamental rounding path. No shared cache can mask an error.
+void strike_grid() {
+    for (unsigned step = 0; step <= 100; ++step) {
+        for (unsigned vel = 1; vel <= 127; ++vel) {
+            const auto& t = wurli::tabs::TOUCH[step][vel - 1];
+            for (unsigned i = 0; i < 64; ++i) {
+                const auto& nd = wurli::tabs::NOTE_DATA[i];
+                const double hz = wurli::tabs::PITCH[i] * (44100.0 / 4294967296.0);
+                wurli::Voice ref{}, grid{};
+                wurli::excite(ref, nd, hz, t.velocity, t.log_curve);
+                wurli::excite(grid, nd, hz, t.velocity, t.log_curve, i, step, vel);
+                if (!std::equal(std::begin(ref.mode_env), std::end(ref.mode_env), grid.mode_env)
+                    || ref.noise_env != grid.noise_env || ref.onset_len_v != grid.onset_len_v
+                    || ref.onset_inc_v != grid.onset_inc_v || ref.onset_w_q31 != grid.onset_w_q31) {
+                    std::printf("MIDI %u, Vel Sens %u, velocity %u: ", i + 33, step, vel);
+                    check(false, "native strike differs from continuous excitation");
+                    return;
+                }
+            }
+        }
+    }
+    check(true, "native strikes match continuous excitation at every pitch and touch");
+}
+
 }  // namespace
 
 int main() {
@@ -1414,6 +1439,7 @@ int main() {
     aged_tuning();
     control_extremes();
     stale_voice_and_restart();
+    strike_grid();
     strike_result_reuse();
     attack_continuation();
     attack_collisions();

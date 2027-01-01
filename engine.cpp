@@ -169,7 +169,7 @@ inline void note_on(Voice& voice, Shared& shared, opxy::u32 pitch0, opxy::Parame
             v = strike_velocity(strike, sensitivity);
             log_curve = log_response(v);
         }
-        excite(voice, nd, f0, v, log_curve);
+        excite(voice, nd, f0, v, log_curve, index, step, strike);
         // Gain follows the selected reed, not the exact pitch used for dwell.
         // The table uses the integer strike. Adjusted touch is a float, so
         // its original (16 * (127 * v) - 127) / 127 is exact in double.

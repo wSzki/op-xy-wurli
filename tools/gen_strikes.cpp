@@ -1,7 +1,7 @@
 // From the machine root, after gen_tables.py:
 // c++ -std=c++17 -ffp-contract=off -I"$SDK/sdk/include" tools/gen_strikes.cpp -o /tmp/gen_strikes
 // /tmp/gen_strikes > strike_tables.h
-#include "../strike.h"
+#include "../strike_model.h"
 #include "pitches.h"
 #include <cstdio>
 
