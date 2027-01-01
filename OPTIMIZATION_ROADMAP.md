@@ -1,5 +1,34 @@
 # Wurli optimization roadmap
 
+## Sustained playback targets
+
+**Next experiment, not a result.** Start a separate branch from `perf/wurli-integer-strikes` at `aeeb9dc`.
+Keep the integer strike calculation. The [eight-track replay](reports/2027-01-01-integer-strikes.md#historical-attacks-and-stress-tests)
+used no fresh strike calculations. To reduce its cost, measure the work that repeats while notes ring.
+
+| Measure | Integer baseline | Proposed target |
+|---|---:|---:|
+| SDK host estimate, Apple Clang, heaviest setting, instructions per voice per 64 frames | 16,100 | ≤13,000 |
+| Timed emu-xy, aligned eight-track peak, share of the 580,498-cycle deadline | 87.8% | ≤70% |
+| Damaged attacks, 340 historical plus 12 neutral | 0/352 | 0/352 |
+| Different Q31 samples with identical inputs and voice history | 0 | 0 |
+
+The [SDK recommendation](https://github.com/etcetc000/open-xy/blob/85c637cbde6b859b80170fa17755c3b5820231af/docs/api.md#cpu)
+is 15,000 instructions per voice block. The lower project target leaves room for variation.
+Repeat the host estimate with the same compiler and settings. Report GCC separately.
+Do not convert host instructions to device cycles or divide a whole playback block by the track count.
+
+1. Replay aligned and rolled eight-track patterns with overlapping releases. Separate onset blocks from blocks without starts or first pitches.
+2. Measure the five oscillators, envelopes, pickup, tremolo and speaker filters. Check the linked Blackfin code for spills and repeated memory access.
+3. Test one change at a time, starting with the largest measured cost. Compare peaks, p99 and missed deliveries against the unchanged build.
+4. Repeat the cold chords, pitch automation, retriggers and all 18 stress cases. Reject new dropouts, lost voices or sample differences on identical inputs.
+5. Record rejected changes as well as gains. Keep all five modes, full velocity response, polyphony and natural tails.
+
+Before any device trial, [verify the audio task's stack margin](reports/2027-01-01-integer-strikes.md#why-neither-232-nor-264-bytes-is-safe-to-budget).
+The emulator cannot establish that margin. Hardware playback and a merge remain separate decisions.
+
+## Original hardware investigation
+
 **Find what changed in the late block.** On the OP-XY, tracks 1, 2 and 4
 missed 34 deadlines without a governor kill. Tracks 1, 2 and 3 missed none.
 
@@ -12,8 +41,8 @@ The historical baseline below is `1e095b3` on `perf/wurli-fixed-strike`. The
 render loop and expanded the first-block cache from eight to 16 entries.
 The [next exact build](WORKLOG.md#expression-and-quiet-tails) cleared the
 remaining stress onset in emu-xy. The separate −90 dB fade brought it back
-and did not reduce average load. Keep the natural tails. Prioritize OP-XY
-measurements of new chords and retriggers over further approximations.
+and did not reduce average load. Keep the natural tails. The original plan prioritized
+OP-XY measurements of new chords and retriggers over further approximations.
 
 ## What the baseline tells us
 

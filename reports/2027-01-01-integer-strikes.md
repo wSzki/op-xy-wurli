@@ -27,7 +27,7 @@ The calculated native strike uses integer operations to reproduce the model's ro
 - [`tests/sound.cpp`](../tests/sound.cpp) compares the independent floating-point excitation and gain against the actual note start for all **820,928** combinations: 64 pitches × 101 Vel Sens settings × 127 velocities. It also forces calculated excitation where the note normally uses a table. Both generated headers reproduced exactly, including 179 two-result filter rows.
 - Independent review found that the first off-grid test used a reed with flat gain. The corrected test detunes MIDI 96 by one pitch word and checks sensitivity at center and one word either side, at velocities 1, 64, 95, 105, 126 and 127. It requires the two adjusted results at 64 to agree with each other and differ from center. Both host compilers passed, as did eight Python tests.
 - Against `7255b13`, 16 note-start words per combination matched, including the undefined-behavior sanitizer run. The 6,811,632-byte host trace and both recorded five-note input histories matched. So did 69,813,248 Q31 samples with current and legacy control words and 117,440,512 samples of chord PCM. All 20 host benchmark digests matched. Host timings are not device cycles.
-- The SDK host estimates differed by compiler: 16,100 versus 13,300 against a 15,000 target. The functional SDK checks used `--no-cpu`. This is not a universal CPU pass.
+- The SDK host estimate was 16,100 with Apple Clang and 13,300 with GCC 16. Only GCC met the 15,000 target. The functional SDK checks used `--no-cpu`, so they do not establish a reliable CPU pass.
 
 | Wurli-only link | Reference | Grid | Integer |
 |---|---:|---:|---:|
@@ -85,7 +85,9 @@ All 2,248 candidate starts reached pitch. No missing or extra notes, silent atta
 
 **Limits of the comparison:**
 
-- The aligned eight-track peak fell by just 1,703 cycles. The peak render count was 15 in that workload. Each eight-track case retained the reference's 119 handoff fades in the same owner and slot order. Those fades are not governor cuts. The test does not show unlimited polyphony or solve sustained load.
+- **The cold chord saving is not a per-track saving.** In both builds the one-track chord needed eight fresh strikes together, then 24 restores. Aligned eight-track playback needed no fresh strikes: 16 starts used the native table and 112 restored the first block.
+- The eight-track peak fell by 0.3%, from 511,411 to 509,708 cycles. Both peaks included attacks and 15 render calls. For blocks without starts or first pitches, the peak fell by 1.1%, from 419,143 to 414,732 cycles.
+- Each eight-track case retained the reference's 119 handoff fades in the same owner and slot order. Those fades are not governor cuts.
 - Note order, incoming and rendered velocities, controls, phase, start-to-render delays and first sample offsets matched. Relative start blocks differed in 17 of 18 patterns. The moving pitch test sent control updates every 15 ms. The first render received different pitch vectors on 58 of 96 notes, so it is not an identical-input DSP comparison. The constant pitch control matched vectors but cost 2,793 more cycles at peak. Neither pitch case missed a deadline.
 - In the irregular pattern the nominal hold detector flagged 12 silent windows in **both** builds. No Wurli render ran inside any of them. The windows followed the two-step groups at steps 1, 10 and 15. These are not evidence of a new render failure or proof that the sequencer held every nominal gate. Weak spectral bins varied in overlapping, short or bent notes. The start and pitch counts come from callbacks, not a frequency threshold.
 

@@ -2,6 +2,12 @@
 
 ## 2027-01-01
 
+### Next experiment: sustained playback
+
+Target the cost of ringing notes next. The [sustained playback targets](OPTIMIZATION_ROADMAP.md#sustained-playback-targets)
+are a plan, not an implemented change. Whole-block timings in emu-xy cannot establish
+a per-track speedup. We have not tested this experiment on the OP-XY.
+
 ### Integer strikes (experimental branch only)
 
 The [integer version](reports/2027-01-01-integer-strikes.md) brought the cold eight-note peak

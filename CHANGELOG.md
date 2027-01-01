@@ -2,6 +2,7 @@
 
 ## Experimental branch only: `perf/wurli-integer-strikes`
 
+- Document [sustained playback targets](OPTIMIZATION_ROADMAP.md#sustained-playback-targets) for the next experiment.
 - Eight fresh mixed-velocity notes no longer repeated audio in emu-xy. The eight-track peak barely changed. [Measurements, timing differences and device limits](reports/2027-01-01-integer-strikes.md). Not a release.
 
 ## Experimental branch only: `perf/wurli-strike-grid`
