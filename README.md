@@ -6,6 +6,9 @@ A Wurlitzer 200A electric piano for the OP-XY, based on [openwurli](https://gith
 Play softly for a rounded attack. Dig in for more bite and bark.
 Each note in a chord responds to its own velocity.
 
+Use `main` for new work. See [Branches and sound references](#branches-and-sound-references)
+to compare the current instrument with an earlier version.
+
 Illustration inspired by: [Slow Magic’s Roads](https://github.com/slowmagic222/slowp1/tree/claude/project-thread-m52igw/roads).
 
 ## Controls
@@ -92,10 +95,51 @@ c++ -std=c++17 -ffp-contract=off -I"$SDK/sdk/include" tools/gen_strikes.cpp -o "
   mv "$tmp/strike_tables.h" strike_tables.h
 ```
 
+## Branches and sound references
+
+On 2027-01-01, `main` replaced `master` as the default branch. We started
+`main` at `979efe2` because the latest eight-track optimizations were on
+`perf/wurli-fixed-strike`. The move itself did not change the sound.
+
+| Branch | Commit at migration | Purpose |
+|---|---|---|
+| `main` | `979efe2` | Active development. Start new experiments here. |
+| `perf/wurli-fixed-strike` | `979efe2` | Source of `main`. Reuses matching attacks and tremolo curves. Keeps natural harmonic tails. |
+| `perf/bit-exact` | `51959be` | Earlier optimization branch. Precomputes reed strikes and filtered hammer noise. |
+| `master` | `51959be` | Former default. Same code as `perf/bit-exact`, not the original engine. |
+
+Use the archive tags below for repeatable comparisons. Keep them at these commits even if the branches move.
+
+| Tag | Commit | What to compare |
+|---|---|---|
+| `archive/original` | [586557e](https://github.com/wSzki/op-xy-wurli/commit/586557e6d1946ccff9531ce97106d5f9a0d21966) | Four-control voicing before the performance work. The older tag `archive/four-controls-586557e6` points here too. |
+| `archive/expressive` | [b59e351](https://github.com/wSzki/op-xy-wurli/commit/b59e3515fb5dce33c5534b4e7db76768728090ee) | Sixteen controls and strike velocity, before strike precomputation. |
+| `archive/first-optimized` | [51959be](https://github.com/wSzki/op-xy-wurli/commit/51959be74dd3be44b6c256c6bb7f3eeca07a5d23) | Former default with adjustable Hammer, Attack and Stretch. |
+
+### Listen against the four-control version
+
+From a full clone on `main`, open the original in a separate directory:
+
+```sh
+git fetch origin --tags
+git worktree add --detach ../wurli-original archive/original
+```
+
+1. Start each version from its own Default patch. Do not load a newer project into the old engine.
+2. Match Velocity, Depth, Rate and Speaker. Leave the other controls on `main` at their [defaults](#controls).
+3. Use the same playback path, track gain and envelope. Disable effects and modulation.
+4. Replay the same notes at fixed Velocity 1, 64 and 127. Include a low note, a held chord and a retrigger.
+5. Switch to Auto for mixed accents only if both builds receive note velocity. Without the original note hook, Auto uses 127.
+
+This checks the voicing by ear. The four-control engine cannot run the full sixteen-control test below.
+
 ## Compare host audio
 
-Compare against the branch before attack reuse. Run the new engine again with old values
-in the three retired slots. Both comparisons should match byte for byte.
+The default reference is `ee3b5aa`, before attack reuse. To compare an older
+sixteen-control engine, set `ref` to `archive/expressive` or
+`archive/first-optimized` instead. The test centers Hammer, Attack and
+Stretch at 50. It then sends old values to the current engine, which
+ignores those slots. Both comparisons should match byte for byte.
 
 ```sh
 (

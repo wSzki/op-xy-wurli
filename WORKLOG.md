@@ -2,6 +2,14 @@
 
 ## 2027-01-01
 
+### Default branch
+
+Use `main` as the default branch, starting from `perf/wurli-fixed-strike`
+at `979efe2`. The migration preserves that revision’s sound. Keep all
+previous branches unchanged, including `master` and `perf/bit-exact` at
+`51959be`. See [Branches and sound references](README.md#branches-and-sound-references)
+for the archive tags and comparisons.
+
 ### Expression and quiet tails
 
 Keep the exact renderer. Compare against the auditioned `3e34dd5` using
