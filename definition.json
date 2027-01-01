@@ -29,7 +29,7 @@
     "Cabinet": {"velocity":0,"tremdepth":0.4,"tremrate":0.5111,"speaker":1,"bark":0,"bell":0,"noise":0,"decay":1}
   },
   "resources": {
-    "voiceBytes":140,"voiceAlignment":4,"voiceCapacity":8,"sharedBytes":12616,
+    "voiceBytes":124,"voiceAlignment":4,"voiceCapacity":8,"sharedBytes":12636,
     "outputPeakQ31":1073741824,
     "outputGainDb":6,
     "display":{"stateBytes":24,"stateAlignment":4,"paths":0,"points":0,"nodes":129,"texts":16,"palette":4,"affine":1,"fullCanvas":1}

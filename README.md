@@ -59,8 +59,11 @@ Wurli remembers 16 calculated strikes and the first 64-frame block of 16 recent 
 It reuses a block only if the full pitch sequence, controls, touch and starting tremolo phase match.
 The next block responds to bends and live controls as usual. This does not shorten releases or limit polyphony.
 
-New combinations of notes and settings can still crackle. The biggest improvement is on repeated sequencer chords.
-See the [attack measurements](WORKLOG.md#attack-results) for the remaining cases and the limits of the emulator results. See the [optimization roadmap](OPTIMIZATION_ROADMAP.md) for proposed experiments and acceptance criteria.
+Voices share a tremolo gain curve only when phase, rate, depth and start offset
+match. Each voice keeps its own phase and speaker history, even at dry mix.
+All five modes decay naturally. The [−90 dB experiment](WORKLOG.md#expression-and-quiet-tails)
+did not improve eight-track playback and is not enabled.
+See the [optimization roadmap](OPTIMIZATION_ROADMAP.md) for hardware checks.
 
 ## Build
 
@@ -113,6 +116,14 @@ in the three retired slots. Both comparisons should match byte for byte.
   cmp "$tmp/reference.pcm" "$tmp/legacy.pcm"
 )
 ```
+
+For eight voices, compile `tools/bench_chords.cpp` with the same flags
+and include paths for each engine. Run without arguments for host timings,
+or with `--pcm` for a byte comparison. The stream is native-endian signed
+Q31 in this order: synchronized then rolled, eight banks of eight consecutive
+keys starting at MIDI 33, velocities 1, 28, 56, 84, 108, 127 then mixed,
+2,048 blocks, eight voices, 64 samples. Each voice is measured after its
+pickup, tremolo, speaker and gain, before the track mix.
 
 ## Emulator
 

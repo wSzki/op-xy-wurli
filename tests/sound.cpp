@@ -667,6 +667,67 @@ void attack_continuation() {
           "repeated attacks preserve timing, in-block bends, velocity and live speaker history");
 }
 
+// The same lookup key can describe different touches, pitches or phases.
+// None may inherit another attack's samples or its continuation state.
+void attack_collisions() {
+    wurli::Shared pool{};
+    auto play = [](wurli::Shared& shared, unsigned delta, unsigned velocity, Probe& out) {
+        wurli::Voice v{};
+        wurli::initialize(v, shared, 1);
+        v.trem_phase = 0x20000000u ^ delta ^ velocity;
+        wurli::note(v, shared, velocity);
+        wurli::start(v, shared, 1);
+        Params p;
+        fill_params(p, VEL_AUTO, 0.8, 0.3, 0.65);
+        render_into(v, p, wurli::tabs::PITCH[36] ^ delta, 0, probe_blocks, out);
+    };
+    bool exact = true;
+    for (unsigned delta : {0u, 1u, 0x100000u, 0u}) {
+        for (unsigned velocity : {32u, 127u, 32u}) {
+            wurli::Shared fresh{};
+            Probe reference, actual;
+            play(fresh, delta, velocity, reference);
+            play(pool, delta, velocity, actual);
+            exact &= same_samples(actual, reference, probe_blocks);
+        }
+    }
+    check(exact, "colliding attack keys retain individual pitch, phase and touch");
+}
+
+// Sharing gain must not synchronize voices that start late, change rate,
+// pause at zero depth or retrigger while other notes continue to ring.
+void independent_tremolo() {
+    wurli::Shared together{}, separate[8]{};
+    wurli::Voice live[8]{}, solo[8]{};
+    bool exact = true;
+    for (unsigned b = 0; b < 48; ++b) {
+        for (unsigned j = 0; j < 8; ++j) {
+            Params p;
+            fill_params(p, VEL_AUTO, 0.55, 0.51, b < 17 ? 0 : 0.85);
+            if (j == 2 && b >= 4) p[wurli::Rate] = q31_of(0.8);
+            if (j == 4 && b == 3) p[wurli::Depth] = q31_of(0.8);
+            if (j == 6 && b == 8) p[wurli::Depth] = 0;
+            const bool start = !b || (b == 23 && j < 5);
+            opxy::u32 pitch[opxy::block_frames];
+            for (unsigned i = 0; i < opxy::block_frames; ++i)
+                pitch[i] = start && j == 0 && i < 17 ? 0 : wurli::tabs::PITCH[20 + j];
+            auto play = [&](wurli::Voice& v, wurli::Shared& shared, opxy::i32* out) {
+                if (!b) wurli::initialize(v, shared, j + 1);
+                if (start) {
+                    wurli::note(v, shared, 22 + j * 15);
+                    wurli::start(v, shared, j + 1);
+                }
+                wurli::render(v, shared, j + 1, out, p, pitch);
+            };
+            opxy::i32 actual[opxy::block_frames], expected[opxy::block_frames];
+            play(live[j], together, actual);
+            play(solo[j], separate[j], expected);
+            exact &= same_samples(actual, expected, 1);
+        }
+    }
+    check(exact, "interleaved voices retain independent tremolo through locks and restarts");
+}
+
 }  // namespace
 
 int main() {
@@ -1355,6 +1416,8 @@ int main() {
     stale_voice_and_restart();
     strike_result_reuse();
     attack_continuation();
+    attack_collisions();
+    independent_tremolo();
 
     return failures == 0 ? 0 : 1;
 }

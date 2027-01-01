@@ -37,7 +37,6 @@ struct Voice {
     opxy::u32 onset_len_v;         // strike-dependent ramp length, samples
     opxy::u32 onset_inc_v;         // strike-dependent ramp phase increment
     opxy::i32 detune;              // Q30 including per-key Age offset
-    opxy::i32 upper_ratio[4];      // Q24 reed ratios, modes 1..4
     opxy::i32 pickup_beta;         // Q30 pickup network pole
 };
 
@@ -52,6 +51,15 @@ struct Strike {
 // Two eight-note chords. Pitch zero cannot start a note, so a zeroed
 // entry never matches. Replace in insertion order, not on every hit.
 struct Shared {
+    // Adjacent voices can share the gain curve, never the oscillator.
+    // Zero depth is a bypass, so the zero-initialized row cannot match.
+    struct Tremolo {
+        opxy::i32 depth, rate;
+        opxy::u32 phase, end_phase;
+        unsigned first;
+        opxy::i32 gain[opxy::block_frames];
+    } trem;
+
     struct Entry {
         opxy::u32 pitch;
         opxy::i32 sensitivity;
@@ -66,12 +74,13 @@ struct Shared {
     struct Attack {
         opxy::u32 pitch[opxy::block_frames];
         opxy::i32 controls[16];
-        opxy::u32 phase;
         Voice after;
         opxy::i32 audio[opxy::block_frames];
     };
     // Keep both sets of starts when eight tracks alternate pitches.
     static constexpr unsigned attacks = 16;
+    // Index all slots without stepping through their audio and voice state.
+    opxy::u32 attack_key[attacks];
     Attack attack[attacks];
     unsigned replace;
     // Render calls are serial. Each bend overwrites its entire sounding span.

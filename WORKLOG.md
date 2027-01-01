@@ -2,6 +2,63 @@
 
 ## 2027-01-01
 
+### Expression and quiet tails
+
+Keep the exact renderer. Compare against the auditioned `3e34dd5` using
+the SDK, trio layout and replay settings below. The two new builds include
+the same separate SDK voice-pool experiment. The factory content and layout
+matched the reference. Both native builds matched independent recompiles.
+
+| Timed emu-xy replay | Starts | Previous mean | Exact mean | Fade mean |
+| --- | ---: | ---: | ---: | ---: |
+| One track, Default | 44 | 26.19% | 25.29% | 25.57% |
+| Two tracks, rapid 4+4 | 12 | 39.68% | 36.07% | 36.86% |
+| Four tracks, altered pitch | 12 | 49.33% | 45.06% | 45.66% |
+| Eight tracks, Default | 44 | 33.37% | 32.46% | 32.72% |
+| Eight tracks, inherited settings | 44 | 76.31% | 73.35% | 73.54% |
+
+With 184 USB starts included, the exact build had 0/340 starts with
+repeated audio. The reference and fade each had 1/340, at 51.25 s in
+`mt8pitch`. Sampled peak load there was 98.92%, 95.46% and 99.12% for
+reference, exact and fade respectively. With the original SDK the new
+exact engine also cleared that pattern (0/44, 73.32% mean). Do not credit
+the handoff change for this result. These are whole emulated audio-core
+loads, not hardware cycles. No new build has a hardware or listening verdict.
+
+The pickup retains both stages of fixed-point rounding. The dry speaker
+path checks headroom for the whole block before using narrow differences.
+The strike path reuses calibrated gain and the 88-frame minimum ramp
+without quantizing an intermediate touch. A compact attack index still
+requires exact matching. The tremolo row never shares phase state.
+Reading ratios from the struck reed reduced voice storage from 140 to
+124 bytes. Shared storage rose from 12,616 to 12,636 bytes. The Blackfin
+compiler reported 128 rather than 160 stack bytes for `wurli::render`.
+
+The exact renderer matched all 69,813,248 reference frames with both
+current and legacy words. `tools/bench_chords.cpp` matched another
+117,440,512 frames across 896 voices, including mixed accents, late
+starts, bends and held control changes. Arm64 median ns per eight-voice
+block for reference / exact / fade: synchronized 9,590 / 7,512 / 7,790,
+rolled with live changes 10,709 / 10,477 / 10,562.
+
+The separate variant kept the fundamental, initial noise and onset ramp.
+It faded upper modes over 64 frames below −90 dB relative to the struck
+fundamental after Bell. No change preceded sounding sample index 704.
+874 of 896 voices changed. Across changed voices the median full-note
+RMS difference relative to the exact voice was −99.45 dB. The largest
+was −80.62 dB at MIDI 34, velocity 1, with live changes. Peak absolute
+difference was −88.15 dBFS. The internal threshold is not an audibility
+guarantee. At natural decay, Bell off, the exact engine already averaged
+only 0.215 nonzero upper modes per voice at block ends 69–689 across
+64 reeds and six velocities. The fade reduced that to 0.092. The extra
+bookkeeping did not pay for itself in these replays.
+
+Private OS SHA-256, profiling off:
+
+- Exact: `2b219aa2a6141367b956fcb058505cda96a219ecc5c60f4383df54c996974b56`
+- Fade: `d075c95ef98e42e5f5db0eae73788ceea39f8499c69b010cbb781b857bb5fdf8`
+- Exact with original SDK: `1601b9365585298271fcfd55185c82c748cce83b2399fd6555d67715e7f1c3c1`
+
 ### Eight-track playback
 
 Compared with `0d31531` on the same private SDK (staging `85c637cb` plus

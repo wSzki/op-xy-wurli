@@ -12,11 +12,11 @@ namespace {
 void emit_strike(const wurli::tabs::NoteData& nd, opxy::u32 word) {
     using namespace wurli;
     Voice v{};
-    for (unsigned k = 1; k < MODE_COUNT; ++k) v.upper_ratio[k - 1] = nd.ratios_q24[k];
     std::puts("{");
     for (unsigned vel = 1; vel <= 127; ++vel) {
         const float speed = strike_velocity(vel, CENTER);
-        excite(v, nd, word * (44100.0 / 4294967296.0), speed, log_response(speed), vel);
+        excite(v, nd, word * (44100.0 / 4294967296.0), speed, log_response(speed));
+        v.out_gain_q31 = strike_gain(nd, (16.0 * vel - 127.0) / 127.0);
         std::printf("{{");
         for (auto e : v.mode_env) std::printf("%d,", int(e));
         std::printf("},%d,%u,%u,%d,%d},\n", int(v.noise_env), unsigned(v.onset_len_v),

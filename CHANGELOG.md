@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Reduce repeated audio when several Wurli tracks play together. The eight-track emulator stress test still detected a repeat on the first chord. The sound, eight shared voices and release times are unchanged.
+- Reduce work on simultaneous strikes and ringing chords without changing the rendered samples, voice limit or releases. The eight-track stress replay no longer repeated its opening chord in emu-xy. Hardware timing remains unverified.
 - Reuse matching attacks to reduce crackles on repeated sequencer chords. Low notes and changes to Vel Sens also need less work in the tested patterns. The first chord with new settings can still crackle.
 - Fix Hammer, Attack and Stretch at 50. Their Shift positions are inactive. Older sounds that changed these controls now use the centered sound.
 - Keep Vel Sens adjustable in Auto and precompute the touch curve for all 101 settings and 127 velocities. Fixed strikes still bypass Vel Sens.

@@ -41,9 +41,29 @@ inline float log_response(float v) {
     return math::log2_pos(scurve);
 }
 
+// Same rounding and polynomial as exp_neg(x*x/128), but only for dwell.
+// For x < 56 the binary exponent fits in [-35, 0], so a 32-bit conversion
+// suffices and scaling the normal mantissa cannot underflow.
+inline float dwell_filter(double x) {
+    const double e = (double)(float)(x * x / 128.0) * 1.4426950408889634;
+    if (e <= 0.5) return 1.0f / math::exp2_frac((float)e);
+    unsigned power = (unsigned)e;
+    const double fraction = e - power;
+    union { float f; unsigned u; } value;
+    // Round -e to nearest, breaking ties toward positive infinity.
+    if (fraction > 0.5) {
+        ++power;
+        value.f = math::exp2_frac((float)(1.0 - fraction));
+    } else {
+        value.f = 1.0f / math::exp2_frac((float)fraction);
+    }
+    value.u -= power << 23;
+    return value.f;
+}
+
 // The generator and continuous path use the same reed model at the exact pitch.
 inline void excite(Voice& voice, const tabs::NoteData& nd, double f0,
-                   float v, float log_curve, double strike_level) {
+                   float v, float log_curve) {
     const float vel_scale = math::exp2f_impl((double)(float)nd.vel_exp * (double)log_curve);
 
     // Dwell (hammer.rs): ff holds the reed 0.75 cycles of the fundamental,
@@ -53,18 +73,23 @@ inline void excite(Voice& voice, const tabs::NoteData& nd, double f0,
     float t_dwell = (0.75f + 0.25f * (1.0f - v)) / (float)f0;
     if (t_dwell < 0.0003f) t_dwell = 0.0003f;
     if (t_dwell > 0.020f) t_dwell = 0.020f;
-    float a[MODE_COUNT];
-    for (unsigned k = 0; k < MODE_COUNT; ++k) {
-        const double r = k ? (double)voice.upper_ratio[k - 1] / 16777216.0 : 1.0;
+    const float fundamental = dwell_filter(f0 * t_dwell);
+    // The fundamental normalizes to exactly one. Keep each upper mode's
+    // float division before the two double-precision amplitude products.
+    voice.mode_env[0] = (opxy::i32)((double)nd.amps[0] * vel_scale + 0.5);
+    for (unsigned k = 1; k < MODE_COUNT; ++k) {
+        const double r = (double)nd.ratios_q24[k] / 16777216.0;
         const double x = f0 * r * t_dwell;
-        a[k] = math::exp_neg((float)(x * x / 128.0));
+        // At most 44100 Hz * 0.3 ms = 13.23 cycles at the fundamental,
+        // so its filter is > 1/4. Even 2^31 * 4 * 2 * exp(-56^2/128)
+        // is below half a Q31 bit (velocity scale < 2).
+        if (x >= 56.0) {
+            voice.mode_env[k] = 0;
+        } else {
+            const float a = dwell_filter(x) / fundamental;
+            voice.mode_env[k] = (opxy::i32)((double)nd.amps[k] * a * vel_scale + 0.5);
+        }
     }
-    for (unsigned k = MODE_COUNT; k > 0; --k)
-        a[k - 1] /= a[0];
-    // The envelope chain carries the amplitude: E_k(0) = amps[k] * dwell_k *
-    // vel_scale; even ticks decay by decay^2.
-    for (unsigned k = 0; k < MODE_COUNT; ++k)
-        voice.mode_env[k] = (opxy::i32)((double)nd.amps[k] * a[k] * vel_scale + 0.5);
     // Attack noise scales quadratically with the strike (0.025 at ff).
     voice.noise_env = (opxy::i32)(nd.noise_amp * (double)v * v + 0.5);
     // Onset ramp: 1 period at ff, up to 2 at pp (2 ms floor), shaped cos ->
@@ -76,22 +101,19 @@ inline void excite(Voice& voice, const tabs::NoteData& nd, double f0,
     float samples = ol * 44100.0f;
     if (samples > 2147483648.0f) samples = 2147483648.0f;
     voice.onset_len_v = (opxy::u32)(samples + 0.5f);
-    voice.onset_inc_v = (opxy::u32)(2147483648.0 / (double)voice.onset_len_v + 0.5);
+    // Round 2^31 / length half up. Even at maximum length the sum fits u32.
+    voice.onset_inc_v = (0x80000000u + voice.onset_len_v / 2u) / voice.onset_len_v;
     const double w = (1.0 - (double)v) * 2147483648.0 + 0.5;
     voice.onset_w_q31 = w > 2147483647.0 ? 2147483647 : (opxy::i32)w;
+}
 
-    // The generator calibrates knot i at (i+1)/16 of a full strike.
-    const double vel16 = 16.0 * strike_level;
-    if (vel16 <= 127.0) {
-        voice.out_gain_q31 = nd.out_scale_v[0];
-    } else if (strike_level >= 127.0) {
-        voice.out_gain_q31 = nd.out_scale_v[15];
-    } else {
-        const double pos = (vel16 - 127.0) / 127.0;
-        const unsigned gi = (unsigned)pos;
-        const double g0 = nd.out_scale_v[gi];
-        voice.out_gain_q31 = (opxy::i32)(g0 + (pos - gi) * (nd.out_scale_v[gi + 1] - g0) + 0.5);
-    }
+// Knot i is calibrated at (i+1)/16 of a full strike.
+inline opxy::i32 strike_gain(const tabs::NoteData& nd, double pos) {
+    if (pos <= 0.0) return nd.out_scale_v[0];
+    if (pos >= 15.0) return nd.out_scale_v[15];
+    const unsigned gi = (unsigned)pos;
+    const opxy::i32 g0 = nd.out_scale_v[gi];
+    return (opxy::i32)(g0 + (pos - gi) * (nd.out_scale_v[gi + 1] - g0) + 0.5);
 }
 
 }  // namespace

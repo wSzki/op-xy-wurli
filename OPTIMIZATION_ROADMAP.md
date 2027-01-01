@@ -5,9 +5,10 @@
 The baseline below is `1e095b3` on `perf/wurli-fixed-strike`. The
 [eight-track comparison](WORKLOG.md#eight-track-playback) tested a new
 render loop and expanded the first-block cache from eight to 16 entries.
-The Default pattern sounded good in the live emulator audition. The
-separate stress pattern still had a repeat on the first chord. Measure
-that cold start on the OP-XY before changing the sound or shortening tails.
+The [next exact build](WORKLOG.md#expression-and-quiet-tails) cleared the
+remaining stress onset in emu-xy. The separate −90 dB fade brought it back
+and did not reduce average load. Keep the natural tails. Prioritize OP-XY
+measurements of new chords and retriggers over further approximations.
 
 ## What the baseline tells us
 
