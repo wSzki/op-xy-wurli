@@ -1,5 +1,9 @@
 # Wurli changelog
 
+## Experimental branch only: `perf/wurli-strike-grid`
+
+- Reduce the peak cost of fresh strikes at noncentral Vel Sens. Eight cold notes still repeat audio in emu-xy. On a clean pattern, one chord reached Wurli 64 frames earlier. [Results and limits](reports/2027-01-01-strike-grid.md). Not a release.
+
 ## Unreleased
 
 - Document [OP-XY sequencer dropouts and stock engine comparisons](reports/2027-01-01-wurli-7255b13/playback.md). Some patterns missed deadlines even with Speaker at zero.

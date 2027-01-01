@@ -2,6 +2,15 @@
 
 ## 2027-01-01
 
+### Strike grid (experimental branch only)
+
+In timed emu-xy, the [strike grid](reports/2027-01-01-strike-grid.md) reduced the worst block
+for six cold, mixed-velocity notes from 733,236 to 518,151 cycles.
+Eight still took 653,500 cycles against a 580,498-cycle deadline.
+Three more paired boots per chord reproduced both results. Host audio matched `7255b13`.
+On the normal five-note control, loop two reached Wurli one block earlier. All 34,514 paired render calls matched.
+Keep `perf/wurli-strike-grid` separate from `main`. No hardware test.
+
 ### Sequencer playback on the OP-XY
 
 The [12 playback captures](reports/2027-01-01-wurli-7255b13/playback.md)
