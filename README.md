@@ -55,7 +55,7 @@ Wurli stores the initial reed response for 127 velocities at 67 exact OP-XY pitc
 It uses that response for fixed strikes and for Auto at Vel Sens 50 or maximum strike velocity.
 At other sensitivities it looks up the touch curve for each native setting and velocity, then applies the reed’s own response.
 It calculates intermediate sensitivity values directly and never rounds a pitch or adjusted velocity to fit a table.
-Wurli also remembers 16 calculated strikes and the first 64-frame block of eight recent notes.
+Wurli remembers 16 calculated strikes and the first 64-frame block of 16 recent notes.
 It reuses a block only if the full pitch sequence, controls, touch and starting tremolo phase match.
 The next block responds to bends and live controls as usual. This does not shorten releases or limit polyphony.
 
@@ -136,6 +136,18 @@ python3 tools/check_audio.py --steps 1,9,10 --play-ms 30000 audio.wav 38
 
 `attacks.affected` counts scheduled chord starts with a detected repeat,
 not individual keys. Check `silent_windows`, `jumps` and `low_level` separately.
+
+To compare the same notes on one and eight tracks, replay `tests/mt1.txt`
+and `tests/mt8.txt` on fresh cards. Both load Wurli Default. `tests/mt8pitch.txt`
+keeps inherited track settings and changes the chord pitches. For each,
+capture through guest second 58 and run:
+
+```sh
+python3 tools/check_audio.py --steps 1,2,3,4,5,6,7,8,11,12,15 --play-ms 50000 audio.wav 58
+```
+
+Steps 1–8 play one note at a time. Steps 11, 12 and 15 start eight notes together.
+Check the selected instruments and pitches separately from the repeat count.
 
 See [WORKLOG.md](WORKLOG.md) for host and emulator measurements. Neither establishes that the OP-XY hardware can meet audio deadlines.
 

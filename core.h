@@ -70,8 +70,11 @@ struct Shared {
         Voice after;
         opxy::i32 audio[opxy::block_frames];
     };
-    static constexpr unsigned attacks = 8;
+    // Keep both sets of starts when eight tracks alternate pitches.
+    static constexpr unsigned attacks = 16;
     Attack attack[attacks];
     unsigned replace;
+    // Render calls are serial. Each bend overwrites its entire sounding span.
+    opxy::u32 detuned[opxy::block_frames];
 };
 }

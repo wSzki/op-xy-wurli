@@ -64,15 +64,6 @@ inline opxy::u32 pitch_product(opxy::u32 word, opxy::i32 factor) {
     return (opxy::u32)(low >> Shift) + high;
 }
 
-// Keep both fixed-point truncations: Q30 reed detune, then each Q24 mode ratio.
-inline void mode_increments(const Voice& voice, opxy::u32 word,
-                            opxy::u32 (&inc)[MODE_COUNT]) {
-    const opxy::u32 detuned = pitch_product<30>(word, voice.detune);
-    inc[0] = detuned;  // The fundamental's Q24 ratio is exactly 1.
-    for (unsigned k = 1; k < MODE_COUNT; ++k)
-        inc[k] = pitch_product<24>(detuned, voice.upper_ratio[k - 1]);
-}
-
 // Only state read before its first update needs resetting. The strike sets
 // all five envelopes, coefficients, gain, noise and Bark before rendering.
 inline void reset_history(Voice& voice) {
@@ -262,64 +253,114 @@ inline void destroy(Voice& voice, Shared&, opxy::u32) {
 }
 
 namespace {
-template<bool Attack, bool FundamentalOnly, bool Driven>
-inline void render_samples(Voice& voice, opxy::Output output, opxy::Parameters parameters,
-                           opxy::Pitch pitch, unsigned first) {
-    const tabs::NoteData& nd = tabs::NOTE_DATA[voice.midi - 33u];
-    const opxy::i32 band = nd.band;
-
-    // ── per-block setup (float allowed here) ──────────────────────────────
-    opxy::u32 last_pitch = pitch[first];
-    opxy::u32 inc[MODE_COUNT];
-    mode_increments(voice, last_pitch, inc);
-
-    // An exactly zero envelope stays zero until the next strike. Skip only
-    // the silent suffix; advance its phases once per run of identical pitch.
-    unsigned modes = FundamentalOnly ? 1u : MODE_COUNT;
-    while (modes > 1 && voice.mode_env[modes - 1] == 0) --modes;
-    unsigned run_start = first;
-    const auto advance_silent = [&](unsigned end) {
-        for (unsigned k = modes; k < MODE_COUNT; ++k)
-            voice.mode_phase[k] += inc[k] * (end - run_start);
-        run_start = end;
+// Mix one oscillator at a time into the caller's buffer. A pair shares the
+// same envelope value. A delayed onset can put the first frame on an odd
+// tick, in which case the first decay must wait until the second frame.
+template<bool Fundamental, class Increment>
+inline void mix_mode(Voice& voice, unsigned k, opxy::Output output, unsigned first,
+                     Increment increment, opxy::i32 decay) {
+    constexpr unsigned end = opxy::block_frames;
+    opxy::u32 phase = voice.mode_phase[k];
+    opxy::i32 env = voice.mode_env[k];
+    const auto mix = [&](unsigned i) {
+        if (Fundamental)
+            output[i] = opxy::q31::multiply(sine_lut(phase), env);
+        else
+            output[i] += opxy::q31::multiply(tabs::SINE[phase >> 22], env);
+        phase += increment(i);
     };
+    const auto advance = [&]() {
+        env = opxy::q31::multiply(env, decay);
+        if (Fundamental)
+            env -= opxy::q31::multiply(voice.drag_k_q31 << 1, opxy::q31::multiply(env, env));
+    };
+    unsigned i = first;
+    if (voice.tick & 1u) mix(i++);
+    for (; i + 1 < end; i += 2) {
+        advance();
+        mix(i);
+        mix(i + 1);
+    }
+    if (i < end) {
+        advance();
+        mix(i);
+    }
+    voice.mode_phase[k] = phase;
+    voice.mode_env[k] = env;
+}
 
-    // Ramp Bark over one block on a held note, never through the initial
-    // attack. The unmodified pickup path needs no ramp or extra multiplies.
-    opxy::i32 bark = voice.bark;
-    const opxy::i32 step = (parameters[Bark] - bark) / (int)opxy::block_frames;
-    const opxy::i32 beta = voice.pickup_beta;
+inline void render_reed(Voice& voice, opxy::Output output, opxy::Parameters parameters,
+                        opxy::Pitch pitch, unsigned first, opxy::u32* detuned) {
+    const tabs::NoteData& nd = tabs::NOTE_DATA[voice.midi - 33u];
     const opxy::i32* decay = nd.decay2;
     opxy::i32 damped[MODE_COUNT];
     // The native preset reader expands 32767 to 0x7fff0000, while the
     // workbench can reach 0x7fffffff. Both must use the original reed.
     constexpr opxy::i32 full_decay = 32767 << 16;
+    unsigned modes = MODE_COUNT;
+    while (modes > 1 && voice.mode_env[modes - 1] == 0) --modes;
     if (parameters[Decay] < full_decay) {
         const opxy::i32 loss = opxy::q31::subtract(full_decay, parameters[Decay]) >> 10;
         for (unsigned k = 0; k < modes; ++k)
             damped[k] = opxy::q31::subtract(nd.decay2[k], opxy::q31::multiply(nd.decay2[k], loss));
         decay = damped;
     }
-    const opxy::i32 trem_depth = parameters[Depth];
-    // Round (2^32 + 18 * Rate) / 44100 for a normalized Q31 Rate.
-    // After adding half the denominator, divide both by 18: the discarded
-    // 4/18 of a numerator unit cannot change the final integer quotient.
-    const opxy::u32 trem_inc = trem_depth != 0
-        ? ((opxy::u32)parameters[Rate] + 238610519u) / 2450u : 0u;
-    const opxy::i32 speaker_p = parameters[Speaker];
 
-    // No output pot: the signal leaves at unity through the per-note voicing
-    // gain; loudness stays on the track's own level controls.
-
-    // ── sample loop ───────────────────────────────────────────────────────
-    for (unsigned i = first; i < opxy::block_frames; ++i) {
-        // A held word reuses all five increments, just as on a steady block.
-        const opxy::u32 word = pitch[i];
-        if (word != last_pitch) {
-            advance_silent(i);
-            mode_increments(voice, word, inc);
-            last_pitch = word;
+    // A constant block needs only five increments. For a glide compute
+    // each detuned pitch once, retaining both Q30 and Q24 truncations.
+    const opxy::u32 word = pitch[first];
+    unsigned next = first + 1;
+    while (next < opxy::block_frames && pitch[next] == word) ++next;
+    if (next == opxy::block_frames) {
+        const opxy::u32 base = pitch_product<30>(word, voice.detune);
+        mix_mode<true>(voice, 0, output, first, [base](unsigned) { return base; }, decay[0]);
+        for (unsigned k = 1; k < MODE_COUNT; ++k) {
+            const opxy::u32 inc = pitch_product<24>(base, voice.upper_ratio[k - 1]);
+            if (k < modes)
+                mix_mode<false>(voice, k, output, first, [inc](unsigned) { return inc; }, decay[k]);
+            else
+                voice.mode_phase[k] += inc * (opxy::block_frames - first);
         }
+    } else {
+        for (unsigned i = first; i < opxy::block_frames; ++i)
+            detuned[i] = pitch_product<30>(pitch[i], voice.detune);
+        mix_mode<true>(voice, 0, output, first, [detuned](unsigned i) { return detuned[i]; }, decay[0]);
+        for (unsigned k = 1; k < MODE_COUNT; ++k) {
+            const opxy::i32 ratio = voice.upper_ratio[k - 1];
+            const auto inc = [=](unsigned i) { return pitch_product<24>(detuned[i], ratio); };
+            if (k < modes)
+                mix_mode<false>(voice, k, output, first, inc, decay[k]);
+            else
+                for (unsigned i = first; i < opxy::block_frames; ++i)
+                    voice.mode_phase[k] += inc(i);
+        }
+    }
+    voice.tick += opxy::block_frames - first;
+}
+
+// A saturated difference equals the unsigned wrap exactly when it fits.
+// Keep the usual path in Q31, but recompute both differences wide if
+// either clipped. Saturating before scaling would change loud transients.
+inline bool fits_difference(opxy::i32 a, opxy::i32 b, opxy::i32 difference) {
+    return (opxy::u32)difference == (opxy::u32)a - (opxy::u32)b;
+}
+
+inline opxy::i32 pickup_feedback(opxy::i32 feedback, opxy::i32 s, opxy::i32 prev_s,
+                                 opxy::i32 gain) {
+    const opxy::i32 ds = opxy::q31::subtract(s, prev_s);
+    const opxy::i32 delta = opxy::q31::subtract(feedback, ds);
+    if (fits_difference(s, prev_s, ds) && fits_difference(feedback, ds, delta))
+        return opxy::q31::multiply(delta, gain);
+    return limit(scaled_delta((opxy::i64)feedback - s + prev_s, gain));
+}
+
+template<bool Attack, bool Driven>
+inline void shape_reed(Voice& voice, opxy::Output output, opxy::Parameters parameters,
+                       unsigned first) {
+    const tabs::NoteData& nd = tabs::NOTE_DATA[voice.midi - 33u];
+    opxy::i32 bark = voice.bark;
+    const opxy::i32 step = (parameters[Bark] - bark) / (int)opxy::block_frames;
+    for (unsigned i = first; i < opxy::block_frames; ++i) {
         // Onset ramp: raised cosine, (1 - cos)/2 via the sine LUT quadrature;
         // softer strikes blend toward the square of the ramp (cos -> cos^2).
         opxy::i32 onset;
@@ -339,38 +380,7 @@ inline void render_samples(Voice& voice, opxy::Output output, opxy::Parameters p
             onset = 0x7fffffff;
         }
 
-        // Modal reed: five LUT oscillators whose per-mode envelope carries the
-        // amplitude (E = amp * decay^n). The decay applies on even ticks with
-        // the squared coefficient, a staircase whose error is at most one
-        // decay step (~3e-5 relative, inaudible). The mode sum cannot overflow
-        // because the amplitudes are scaled so sum|amp| < 1.
-        if ((voice.tick & 1u) == 0u) {
-            for (unsigned k = 0; k < modes; ++k)
-                voice.mode_env[k] = opxy::q31::multiply(voice.mode_env[k], decay[k]);
-            // Mode-0 air drag (openwurli), half-rate like the decay: the
-            // fundamental sheds energy at a rate quadratic in its amplitude.
-            // Doubling the coefficient is only a first-order two-sample
-            // approximation (the nonlinear recurrence is not exactly
-            // equivalent per second); e0 >= d0 always (drag_k << 1).
-            if (voice.drag_k_q31 != 0) {
-                const opxy::i32 e0 = voice.mode_env[0];
-                voice.mode_env[0] = e0 - opxy::q31::multiply(
-                    voice.drag_k_q31 << 1, opxy::q31::multiply(e0, e0));
-            }
-        }
-        // Fundamental: full amplitude, so the interpolated LUT's price buys the
-        // removal of its nearest-neighbour images. Modes 1..4 are >= 46 dB below
-        // the fundamental and decay quickly; their images stay below the
-        // spectral target (and the attack noise masks their onset), so they
-        // keep nearest-neighbour indexing.
-        const opxy::i32 v0 = sine_lut(voice.mode_phase[0]);
-        voice.mode_phase[0] += inc[0];
-        opxy::i32 d = opxy::q31::multiply(v0, voice.mode_env[0]);
-        for (unsigned k = 1; k < modes; ++k) {
-            const opxy::i32 v = tabs::SINE[voice.mode_phase[k] >> 22];
-            voice.mode_phase[k] += inc[k];
-            d += opxy::q31::multiply(v, voice.mode_env[k]);
-        }
+        opxy::i32 d = output[i];
         // Q31 maximum is just below unity. Keep this multiply in sustain too.
         d = opxy::q31::multiply(d, onset);
 
@@ -394,7 +404,20 @@ inline void render_samples(Voice& voice, opxy::Output output, opxy::Parameters p
             const opxy::i32 room = d < 0 ? 0x7fffffff + d : 0x7fffffff - d;
             d = opxy::q31::add(d, opxy::q31::multiply(bark, opxy::q31::multiply(d, room)));
         }
+        output[i] = d;
+    }
+}
 
+inline void render_pickup(Voice& voice, opxy::Output output, unsigned first) {
+    const tabs::NoteData& nd = tabs::NOTE_DATA[voice.midi - 33u];
+    const opxy::i32 band = nd.band;
+    const opxy::i32 beta = voice.pickup_beta;
+    opxy::i32 prev_s = voice.pickup_s_prev;
+    opxy::i32 prev_m = voice.pickup_m_prev;
+    opxy::i32 reciprocal = voice.net_r;
+    opxy::i32 w = voice.pickup_w;
+    for (unsigned i = first; i < opxy::block_frames; ++i) {
+        const opxy::i32 d = output[i];
         // Electrostatic pickup. The source s is the law LUT value (Q31, scaled
         // by LAW_SCALE); W = (1 + sign*d)/2 in Q30 indexes the LUT directly.
         const opxy::i32 sd = band < 0 ? opxy::q31::subtract(0, d) : d;
@@ -403,63 +426,83 @@ inline void render_samples(Voice& voice, opxy::Output output, opxy::Parameters p
         const opxy::i32 frac = (opxy::i32)((W & 0x7fffffu) << 8);
         const opxy::i32 s = nd.law[idx]
             + opxy::q31::multiply(frac, nd.law[idx + 1] - nd.law[idx]);
-        const opxy::i64 ds = (opxy::i64)s - voice.pickup_s_prev;
         const opxy::i32 m = 0x40000000
             + opxy::q31::half(opxy::q31::multiply(s, nd.ratio_eff));
-        const opxy::i32 m_avg = opxy::q31::half(m) + opxy::q31::half(voice.pickup_m_prev);
+        const opxy::i32 m_avg = opxy::q31::half(m) + opxy::q31::half(prev_m);
         // Network reciprocal, one Newton step per sample: r <- r(2 - a*r),
         // written as r += 2*r*(1 - a*r). q31::multiply(a_Q30, r_Q31) yields the
         // product in Q30, hence a Q30 correction is added twice to reach r's
         // Q31; doubling the denominator instead would overflow.
-        const opxy::i32 product_q30 = opxy::q31::multiply(
-            m_avg + beta, voice.net_r);
-        const opxy::i32 correction = opxy::q31::multiply(
-            voice.net_r, 0x40000000 - product_q30);
-        voice.net_r = voice.net_r + correction + correction;
-        const opxy::i32 t1 = opxy::q31::multiply(voice.pickup_w,
-                                                 (m_avg - beta) << 1);
-        voice.pickup_w = limit(scaled_delta(t1 - ds, voice.net_r));
-        voice.pickup_s_prev = s;
-        voice.pickup_m_prev = m;
-        opxy::i32 x = voice.pickup_w;
+        const opxy::i32 product_q30 = opxy::q31::multiply(m_avg + beta, reciprocal);
+        const opxy::i32 correction = opxy::q31::multiply(reciprocal, 0x40000000 - product_q30);
+        reciprocal = reciprocal + correction + correction;
+        const opxy::i32 t1 = opxy::q31::multiply(w, (m_avg - beta) << 1);
+        w = pickup_feedback(t1, s, prev_s, reciprocal);
+        prev_s = s;
+        prev_m = m;
+        output[i] = w;
+    }
+    voice.pickup_w = w;
+    voice.pickup_s_prev = prev_s;
+    voice.pickup_m_prev = prev_m;
+    voice.net_r = reciprocal;
+}
 
-        // Tremolo: gain dips to 1 - depth at the LFO peak.
-        if (trem_depth != 0) {
-            voice.trem_phase += trem_inc;
-            const opxy::i32 tv = sine_lut(voice.trem_phase);
-            const opxy::i32 g = 0x7fffffff
-                - opxy::q31::multiply(trem_depth, 0x40000000 + opxy::q31::half(tv));
-            x = opxy::q31::multiply(x, g);
+inline void tremolo(Voice& voice, opxy::Output output, opxy::Parameters parameters,
+                    unsigned first) {
+    const opxy::i32 depth = parameters[Depth];
+    if (!depth) return;
+    // Round (2^32 + 18 * Rate) / 44100 for a normalized Q31 Rate.
+    const opxy::u32 inc = ((opxy::u32)parameters[Rate] + 238610519u) / 2450u;
+    opxy::u32 phase = voice.trem_phase;
+    for (unsigned i = first; i < opxy::block_frames; ++i) {
+        phase += inc;
+        const opxy::i32 gain = 0x7fffffff
+            - opxy::q31::multiply(depth, 0x40000000 + opxy::q31::half(sine_lut(phase)));
+        output[i] = opxy::q31::multiply(output[i], gain);
+    }
+    voice.trem_phase = phase;
+}
+
+inline void render_speaker(Voice& voice, opxy::Output output, opxy::i32 speaker_p,
+                           unsigned first) {
+    // Keep both poles running even at dry mix for live Speaker changes.
+    opxy::i32 hp = voice.speaker_hpf;
+    opxy::i32 lp = voice.speaker_lpf;
+    for (unsigned i = first; i < opxy::block_frames; ++i) {
+        opxy::i32 x = output[i];
+        const opxy::i32 high = opxy::q31::subtract(x, hp);
+        const opxy::i32 low = opxy::q31::subtract(high, lp);
+        if (fits_difference(x, hp, high) && fits_difference(high, lp, low)) {
+            hp = x - opxy::q31::multiply(high, tabs::SPEAKER_HP_C);
+            lp = opxy::q31::add(lp, opxy::q31::multiply(low, tabs::SPEAKER_LP_C));
+        } else {
+            const opxy::i64 wide = (opxy::i64)x - hp;
+            hp = (opxy::i32)(x - scaled_delta(wide, tabs::SPEAKER_HP_C));
+            lp = limit(lp + scaled_delta(wide - lp, tabs::SPEAKER_LP_C));
         }
-
-        // Speaker: both poles follow the note even at dry mix. The HP state
-        // and the dry/wet blend interpolate between Q31 endpoints; the high
-        // pass itself can exceed Q31, so keep it wide through the LP update.
-        const opxy::i64 hp_y = (opxy::i64)x - voice.speaker_hpf;
-        voice.speaker_hpf = (opxy::i32)(x - scaled_delta(hp_y, tabs::SPEAKER_HP_C));
-        voice.speaker_lpf = limit(voice.speaker_lpf
-            + scaled_delta(hp_y - voice.speaker_lpf, tabs::SPEAKER_LP_C));
-        if (speaker_p != 0)
-            x = (opxy::i32)(x + scaled_delta((opxy::i64)voice.speaker_lpf - x, speaker_p));
+        if (speaker_p != 0) {
+            const opxy::i32 delta = opxy::q31::subtract(lp, x);
+            x = fits_difference(lp, x, delta)
+                ? x + opxy::q31::multiply(delta, speaker_p)
+                : (opxy::i32)(x + scaled_delta((opxy::i64)lp - x, speaker_p));
+        }
 
         // Per-note voicing gain; the output leaves at unity otherwise.
         output[i] = limit(opxy::q31::multiply(x, voice.out_gain_q31), -0x40000000, 0x40000000);
-        ++voice.tick;
     }
-    advance_silent(opxy::block_frames);
+    voice.speaker_hpf = hp;
+    voice.speaker_lpf = lp;
 }
 
 template<bool Driven>
 inline void render_block(Voice& voice, opxy::Output output, opxy::Parameters parameters,
-                         opxy::Pitch pitch, unsigned first) {
+                         unsigned first) {
     // A transition block still needs both sample-accurate end checks.
     if (voice.onset_count < voice.onset_len_v || voice.noise_remaining != 0u)
-        render_samples<true, false, Driven>(voice, output, parameters, pitch, first);
-    else if (voice.mode_env[1] == 0 && voice.mode_env[2] == 0 &&
-             voice.mode_env[3] == 0 && voice.mode_env[4] == 0)
-        render_samples<false, true, Driven>(voice, output, parameters, pitch, first);
+        shape_reed<true, Driven>(voice, output, parameters, first);
     else
-        render_samples<false, false, Driven>(voice, output, parameters, pitch, first);
+        shape_reed<false, Driven>(voice, output, parameters, first);
 }
 
 // The first sounding pitch also rejects empty entries. Compare every
@@ -512,12 +555,16 @@ inline void render(Voice& voice, Shared& shared, opxy::u32, opxy::Output output,
         voice.note_pending = 0u;
     }
 
+    render_reed(voice, output, parameters, pitch, first, shared.detuned);
     if (parameters[Bark] || voice.bark) {
-        render_block<true>(voice, output, parameters, pitch, first);
+        render_block<true>(voice, output, parameters, first);
         voice.bark = parameters[Bark];
     } else {
-        render_block<false>(voice, output, parameters, pitch, first);
+        render_block<false>(voice, output, parameters, first);
     }
+    render_pickup(voice, output, first);
+    tremolo(voice, output, parameters, first);
+    render_speaker(voice, output, parameters[Speaker], first);
     if (save) {
         save->after = voice;
         for (unsigned i = 0; i < opxy::block_frames; ++i) save->audio[i] = output[i];

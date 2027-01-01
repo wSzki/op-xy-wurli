@@ -1,5 +1,58 @@
 # Wurli worklog
 
+## 2027-01-01
+
+### Eight-track playback
+
+Compared with `0d31531` on the same private SDK (staging `85c637cb` plus
+trio integration `759bd90a`), OneZeroOne `9220341`, Chance `1ed7637`,
+OS 1.2.1, profiling off. Both native builds matched fresh recompiles.
+The layout and content matched. Candidate OS SHA-256:
+`92ebf61a95feab54cd43522a59fad492d194e26c483f81ea893dbaad534f7a6b`.
+
+**Listening test:** The owner reported that the optimized build sounded
+good in emu-xy. The window loaded `tests/mt8.txt` without the last two
+Play events, leaving the eight Default tracks ready for manual playback.
+Track 1 showed Auto velocity. The Bluetooth microKEY forwarded the first
+16 logged strikes on channel 1 at velocities 12–62. This was not a
+listening test of `mt8pitch` or a test on physical OP-XY hardware.
+
+Timed emu-xy, fresh cards, 50 ns fine quantum. Load is the mean of
+2 ms samples on the emulated audio core during four loops (eight seconds),
+not Wurli alone or a physical CPU reading. Starts count scheduled onsets
+with repeated audio, not individual notes.
+
+| Scenario | Affected before → after | Mean load before → after |
+| --- | ---: | ---: |
+| `mt1`, Default | 0 → 0 of 44 | 28.6% → 26.2% |
+| `mt8`, Default | 0 → 0 of 44 | 35.7% → 33.4% |
+| `mt44r`, two tracks | 0 → 0 of 12 | 49.7% → 39.7% |
+| `mt3311rpitch`, four tracks | 1 → 0 of 12 | 60.8% → 49.3% |
+| `mt8pitch`, inherited settings | 7 → 1 of 44 | 83.8% → 76.3% |
+
+The matched Default controls played the same eight pitches in sequence
+and together. Their peak loads fell from 87.0% to 74.1% on one track and
+95.6% to 79.5% on eight. The stress case changes both track settings and
+notes. Do not attribute that difference to track count. Its first chord
+at 51.25 s still had 59- and 4-frame repeats. No new onset was affected.
+USB strikes and stress stayed clean across 184 starts.
+
+Render the reed one mode at a time. Keep paired decay ticks aligned after
+delayed starts. Compute each bent pitch once before applying the mode
+ratios. Use narrow filter differences only when neither subtraction clips.
+All 69,813,248 host Q31 frames matched the reference across 63,534 strikes,
+including the legacy-word replay. Default sustain fell from 1,491 to
+1,297 ns per block in `tools/bench.cpp`, off-grid from 1,958 to 1,478 ns.
+The SDK estimated 31,000 and 16,900 instructions per voice block on two
+runs of the same candidate at its heaviest setting. Both host estimates
+exceeded the 15,000 target. Neither measures a device deadline.
+
+Lower mean load alone did not fix repeats: the first staged renderer
+with eight saved starts flagged 8/44 on `mt8pitch`. Keeping 16 reduced that
+to 3/44 before the final pitch and filter changes. Shared storage grew
+from 6,600 to 12,616 bytes. Voice state remains 140 bytes. No device
+measurement, change to the track envelope or extra block of latency.
+
 ## 2026-12-31
 
 ### Optimization priorities

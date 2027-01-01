@@ -2,7 +2,12 @@
 
 **Measure the OP-XY first.** A first chord after silence and a retrigger over long releases need different fixes. A faster release path cannot help when no older notes are sounding.
 
-This plan starts from `1e095b3` on `perf/wurli-fixed-strike`. The experiments below are proposals. Record measurements and decisions in the [worklog](WORKLOG.md#attack-results).
+The baseline below is `1e095b3` on `perf/wurli-fixed-strike`. The
+[eight-track comparison](WORKLOG.md#eight-track-playback) tested a new
+render loop and expanded the first-block cache from eight to 16 entries.
+The Default pattern sounded good in the live emulator audition. The
+separate stress pattern still had a repeat on the first chord. Measure
+that cold start on the OP-XY before changing the sound or shortening tails.
 
 ## What the baseline tells us
 
