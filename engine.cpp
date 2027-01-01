@@ -175,7 +175,7 @@ inline void note_on(Voice& voice, Shared& shared, opxy::u32 pitch0, opxy::Parame
         // its original (16 * (127 * v) - 127) / 127 is exact in double.
         voice.out_gain_q31 = sensitivity == CENTER && strike
             ? tabs::STRIKES[midi - 33][strike - 1].gain
-            : strike_gain(nd, 16.0 * v - 1.0);
+            : touch_gain(nd, v);
         auto& entry = shared.recent[shared.next];
         shared.next = (shared.next + 1) % Shared::capacity;
         entry.pitch = pitch0;

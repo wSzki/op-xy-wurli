@@ -728,29 +728,76 @@ void independent_tremolo() {
     check(exact, "interleaved voices retain independent tremolo through locks and restarts");
 }
 
-// Compare the actual initial amplitudes, including pitches that take the
-// exceptional fundamental rounding path. No shared cache can mask an error.
+bool same_excitation(const wurli::Voice& a, const wurli::Voice& b) {
+    return std::equal(std::begin(a.mode_env), std::end(a.mode_env), b.mode_env)
+        && a.noise_env == b.noise_env && a.onset_len_v == b.onset_len_v
+        && a.onset_inc_v == b.onset_inc_v && a.onset_w_q31 == b.onset_w_q31;
+}
+
+// Each (pitch, velocity, sensitivity) occurs once, so the recent-strike
+// cache cannot mask a difference. Compare before the first sample decays.
 void strike_grid() {
+    wurli::Shared shared{};
+    Params p;
+    fill_params(p, VEL_AUTO, 0, 0, 0);
     for (unsigned step = 0; step <= 100; ++step) {
+        p[Sensitivity] = (opxy::i32)((step * 2147483647LL + 50) / 100);
+        const float offset = (p[Sensitivity] - 0x40000000) / 1073741824.0f;
         for (unsigned vel = 1; vel <= 127; ++vel) {
             const auto& t = wurli::tabs::TOUCH[step][vel - 1];
+            const float raw = vel / 127.0f;
+            // The generated touch curve rounds the correction before adding it.
+            const volatile float correction = 0.75f * offset * raw * (1.0f - raw);
+            const float v = raw + correction;
+            // Centered gain uses the exact MIDI ratio, not its binary32 value.
+            const double pos = step == 50 ? (16.0 * vel - 127.0) / 127.0 : 16.0 * v - 1.0;
             for (unsigned i = 0; i < 64; ++i) {
                 const auto& nd = wurli::tabs::NOTE_DATA[i];
                 const double hz = wurli::tabs::PITCH[i] * (44100.0 / 4294967296.0);
                 wurli::Voice ref{}, grid{};
-                wurli::excite(ref, nd, hz, t.velocity, t.log_curve);
-                wurli::excite(grid, nd, hz, t.velocity, t.log_curve, i, step, vel);
-                if (!std::equal(std::begin(ref.mode_env), std::end(ref.mode_env), grid.mode_env)
-                    || ref.noise_env != grid.noise_env || ref.onset_len_v != grid.onset_len_v
-                    || ref.onset_inc_v != grid.onset_inc_v || ref.onset_w_q31 != grid.onset_w_q31) {
+                wurli::excite(ref, nd, hz, v, t.log_curve);
+                ref.out_gain_q31 = wurli::strike_gain(nd, pos);
+                wurli::note(grid, shared, vel);
+                wurli::note_on(grid, shared, wurli::tabs::PITCH[i], p, VEL_AUTO);
+                bool exact = same_excitation(ref, grid) && ref.out_gain_q31 == grid.out_gain_q31;
+                // At these touches note_on uses precomputed strikes. Exercise
+                // the calculated excitation here too, including the ff endpoint.
+                if (step == 50 || vel == 127) {
+                    wurli::Voice calculated{};
+                    wurli::excite(calculated, nd, hz, t.velocity, t.log_curve, i, step, vel);
+                    exact &= same_excitation(ref, calculated);
+                }
+                if (!exact) {
                     std::printf("MIDI %u, Vel Sens %u, velocity %u: ", i + 33, step, vel);
-                    check(false, "native strike differs from continuous excitation");
+                    check(false, "native strike differs from reference excitation or gain");
                     return;
                 }
             }
         }
     }
-    check(true, "native strikes match continuous excitation at every pitch and touch");
+    check(true, "native excitation and gain match the model at every pitch and touch");
+
+    // One word either side of center leaves binary32 velocity unchanged,
+    // but only center uses the exact MIDI ratio. Detune to bypass STRIKES
+    // even at full velocity, where interpolation must stop at the last knot.
+    // The top reed's gain rises and falls, unlike the flat middle registers.
+    constexpr unsigned reed = 96 - 33;
+    opxy::i32 mid_gain[3]{};
+    bool exact = true;
+    for (int delta : {-1, 0, 1}) {
+        p[Sensitivity] = 0x40000000 + delta;
+        for (unsigned vel : {1u, 64u, 95u, 105u, 126u, 127u}) {
+            wurli::Voice voice{};
+            wurli::note(voice, shared, vel);
+            wurli::note_on(voice, shared, wurli::tabs::PITCH[reed] + 1, p, VEL_AUTO);
+            const double pos = delta ? 16.0 * (vel / 127.0f) - 1.0 : (16.0 * vel - 127.0) / 127.0;
+            exact &= voice.out_gain_q31 == wurli::strike_gain(wurli::tabs::NOTE_DATA[reed], pos);
+            if (vel == 64) mid_gain[delta + 1] = voice.out_gain_q31;
+        }
+    }
+    check(exact, "off-grid gain preserves centered and adjusted touch at velocity boundaries");
+    check(mid_gain[0] == mid_gain[2] && mid_gain[0] != mid_gain[1],
+          "adjacent sensitivity words use adjusted touch, not the exact centered MIDI ratio");
 }
 
 }  // namespace

@@ -1,4 +1,5 @@
 #pragma once
+#include <opxy/math/Q31.hpp>
 // Include after engine_math.h. Match math::exp2_frac with separate binary32
 // multiplies and adds, round-to-nearest-even, not fused multiply-add.
 namespace wurli {
@@ -7,11 +8,9 @@ namespace exp_bits {
 // Return RN(a*b / 2^23) at binary32 precision, in the original exponent
 // scale. A product with bit 47 set therefore has an even significand here.
 inline unsigned product(unsigned a, unsigned b) {
-    const unsigned al = a & 65535u, ah = a >> 16;
-    const unsigned bl = b & 65535u, bh = b >> 16;
-    const unsigned low = al * bl;
-    unsigned high = (ah * bh << 16) + ah * bl + al * bh + (low >> 16);
-    high |= (low & 65535u) != 0;  // Sticky below both possible guard bits.
+    const opxy::i64 full = opxy::q31::wide(a, b);
+    unsigned high = (unsigned)(full >> 16);
+    high |= ((unsigned)full & 65535u) != 0;  // Sticky below both possible guard bits.
     const unsigned wide = high >> 31;
     const unsigned odd = (high >> (7 + wide)) & 1u;
     return ((high + ((64u << wide) - 1u) + odd) >> 7) & ~wide;
