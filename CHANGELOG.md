@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Use `main` for new builds. The branch switch preserves the sound of `perf/wurli-fixed-strike` at `979efe2`. [Earlier versions](README.md#branches-and-sound-references) remain available.
-- Reduce work on simultaneous strikes and ringing chords without changing the rendered samples, voice limit or releases. The eight-track stress replay no longer repeated its opening chord in emu-xy. Hardware timing remains unverified.
+- Reduce work on simultaneous strikes and ringing chords without changing the rendered samples, voice limit or releases. The eight-track stress replay no longer repeated its opening chord in emu-xy. The [OP-XY hardware sweep](reports/2027-01-01-wurli-7255b13/report.md) measures one voice. Eight-track timing on the device remains unverified.
 - Reuse matching attacks to reduce crackles on repeated sequencer chords. Low notes and changes to Vel Sens also need less work in the tested patterns. The first chord with new settings can still crackle.
 - Fix Hammer, Attack and Stretch at 50. Their Shift positions are inactive. Older sounds that changed these controls now use the centered sound.
 - Keep Vel Sens adjustable in Auto and precompute the touch curve for all 101 settings and 127 velocities. Fixed strikes still bypass Vel Sens.

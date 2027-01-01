@@ -2,6 +2,19 @@
 
 ## 2027-01-01
 
+### OP-XY hardware CPU sweep
+
+Measured `7255b13` on OS 1.2.1 with Wurli as the only custom machine.
+The SDK accepted all 202 reports in one capture: nine stock references
+and 193 Wurli workloads. The highest mean was 4.019% of the block budget
+at Speaker 37.5%. The highest single block was 8.142% at Speaker 12.5%.
+Both exceeded the SDK recommendation of 3.5%.
+
+The [full sweep](reports/2027-01-01-wurli-7255b13/report.md) times one
+whole voice, not the speaker filter alone or an eight-track project.
+The [catalog record](reports/2027-01-01-wurli-7255b13/catalog-cpu.json)
+identifies the measured commit and firmware. Keep raw device traffic private.
+
 ### Default branch
 
 Use `main` as the default branch, starting from `perf/wurli-fixed-strike`

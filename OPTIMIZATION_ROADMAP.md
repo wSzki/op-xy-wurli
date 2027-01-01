@@ -2,7 +2,11 @@
 
 **Measure the OP-XY first.** A first chord after silence and a retrigger over long releases need different fixes. A faster release path cannot help when no older notes are sounding.
 
-The baseline below is `1e095b3` on `perf/wurli-fixed-strike`. The
+The [OP-XY hardware sweep](reports/2027-01-01-wurli-7255b13/report.md)
+measured one voice at `7255b13`. We still need to measure whether chords
+and retriggers meet audio block deadlines in real projects.
+
+The historical baseline below is `1e095b3` on `perf/wurli-fixed-strike`. The
 [eight-track comparison](WORKLOG.md#eight-track-playback) tested a new
 render loop and expanded the first-block cache from eight to 16 entries.
 The [next exact build](WORKLOG.md#expression-and-quiet-tails) cleared the
