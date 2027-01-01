@@ -2,6 +2,18 @@
 
 ## 2027-01-01
 
+### Integer strikes (experimental branch only)
+
+The [integer version](reports/2027-01-01-integer-strikes.md) brought the cold eight-note peak
+to 414,867 cycles. All 352 historical and neutral attacks passed. Across 2,248 stress starts,
+the emulator reported no late blocks, repeats, skips or governor cuts. The eight-track peak
+remained close to the reference. The two pitch-control peaks increased.
+
+The host reference matched across all 820,928 native combinations. The 64-frame offset
+recurs every eight bars before synthesis. Common render calls match, but full recordings differ.
+Reserve 680 bytes for the linked callback, not the SDK's 232. The cold eight reached 608.
+Keep `perf/wurli-integer-strikes` separate. Stock task headroom and device playback remain unverified.
+
 ### Strike grid (experimental branch only)
 
 In timed emu-xy, the [strike grid](reports/2027-01-01-strike-grid.md) reduced the worst block

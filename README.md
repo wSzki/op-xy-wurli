@@ -1,8 +1,8 @@
 # Wurli
 
-> **`perf/wurli-strike-grid` is an experiment, not a release.** Use `main` for normal builds.
-> In emu-xy, six fresh strikes met the deadline, but eight still repeated audio.
-> On a separate clean pattern, the second chord reached Wurli one block earlier. See the [strike-grid report](reports/2027-01-01-strike-grid.md).
+> **`perf/wurli-integer-strikes` is an emulator experiment, not a release.** Use `main` for normal builds.
+> Eight fresh notes met the emulated deadline. Sustained eight-track load barely changed.
+> Device stack headroom remains unknown. [Measurements and limits](reports/2027-01-01-integer-strikes.md).
 
 ![Wurli in emu-xy, with four knobs on a silver panel above the keys](assets/wurli.png)
 
@@ -65,8 +65,9 @@ Wurli remembers 16 calculated strikes and the first 64-frame block of 16 recent 
 It reuses a block only if the full pitch sequence, controls, touch and starting tremolo phase match.
 The next block responds to bends and live controls as usual. This does not shorten releases or limit polyphony.
 
-On this branch, exact native pitches from MIDI 33 to 96 can reuse parts of the strike calculation
-at all 101 Vel Sens settings. Wurli still calculates off-grid strikes without rounding the inputs.
+On this branch, Wurli uses integer arithmetic for parts of the strike calculation
+at exact native pitches from MIDI 33 to 96 and all 101 Vel Sens settings.
+It still calculates off-grid strikes without rounding the inputs.
 
 Voices share a tremolo gain curve only when phase, rate, depth and start offset
 match. Each voice keeps its own phase and speaker history, even at dry mix.
@@ -150,7 +151,7 @@ This checks the voicing by ear. The four-control engine cannot run the full sixt
 
 ## Compare host audio
 
-The reference for the strike-grid experiment is `7255b13`. To compare an
+The reference for both strike experiments is `7255b13`. To compare an
 older sixteen-control engine, set `ref` to `archive/expressive` or
 `archive/first-optimized` instead. The test centers Hammer, Attack and
 Stretch at 50. It then sends old values to the current engine, which

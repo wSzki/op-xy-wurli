@@ -1,5 +1,9 @@
 # Wurli changelog
 
+## Experimental branch only: `perf/wurli-integer-strikes`
+
+- Eight fresh mixed-velocity notes no longer repeated audio in emu-xy. The eight-track peak barely changed. [Measurements, timing differences and device limits](reports/2027-01-01-integer-strikes.md). Not a release.
+
 ## Experimental branch only: `perf/wurli-strike-grid`
 
 - Reduce the peak cost of fresh strikes at noncentral Vel Sens. Eight cold notes still repeat audio in emu-xy. On a clean pattern, one chord reached Wurli 64 frames earlier. [Results and limits](reports/2027-01-01-strike-grid.md). Not a release.
