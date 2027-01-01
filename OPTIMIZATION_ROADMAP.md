@@ -1,10 +1,11 @@
 # Wurli optimization roadmap
 
-**Measure the OP-XY first.** A first chord after silence and a retrigger over long releases need different fixes. A faster release path cannot help when no older notes are sounding.
+**Find what changed in the late block.** On the OP-XY, tracks 1, 2 and 4
+missed 34 deadlines without a governor kill. Tracks 1, 2 and 3 missed none.
 
-The [OP-XY hardware sweep](reports/2027-01-01-wurli-7255b13/report.md)
-measured one voice at `7255b13`. We still need to measure whether chords
-and retriggers meet audio block deadlines in real projects.
+The [playback captures](reports/2027-01-01-wurli-7255b13/playback.md)
+measure the whole device. The [hardware sweep](reports/2027-01-01-wurli-7255b13/report.md)
+measures one voice. Both used `7255b13`. Neither times individual DSP stages.
 
 The historical baseline below is `1e095b3` on `perf/wurli-fixed-strike`. The
 [eight-track comparison](WORKLOG.md#eight-track-playback) tested a new

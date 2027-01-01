@@ -2,6 +2,16 @@
 
 ## 2027-01-01
 
+### Sequencer playback on the OP-XY
+
+The [12 playback captures](reports/2027-01-01-wurli-7255b13/playback.md)
+include a failing three-track pattern without governor kills and a clean
+three-track control. On the same alternating chords, Wurli peaked at
+57.5% of the device period, EPiano at 41.7% and Simple at 40.6%.
+These are separate maxima, not the cost of a single callback.
+Measure note starts and pool handoffs in the same block before changing
+the engine. Keep the existing sound, voice capacity and release behavior.
+
 ### OP-XY hardware CPU sweep
 
 Measured `7255b13` on OS 1.2.1 with Wurli as the only custom machine.

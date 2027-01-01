@@ -66,7 +66,9 @@ Voices share a tremolo gain curve only when phase, rate, depth and start offset
 match. Each voice keeps its own phase and speaker history, even at dry mix.
 All five modes decay naturally. The [−90 dB experiment](WORKLOG.md#expression-and-quiet-tails)
 did not improve eight-track playback and is not enabled.
-See the [optimization roadmap](OPTIMIZATION_ROADMAP.md) for hardware checks.
+In [OP-XY playback tests](reports/2027-01-01-wurli-7255b13/playback.md),
+one three-track pattern played cleanly and another missed deadlines.
+See the [optimization roadmap](OPTIMIZATION_ROADMAP.md) for the next tests.
 
 ## Build
 
