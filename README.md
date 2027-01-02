@@ -6,9 +6,9 @@ A Wurlitzer 200A electric piano for the OP-XY, based on [openwurli](https://gith
 Play softly for a rounded attack. Dig in for more bite and bark.
 Each note in a chord responds to its own velocity.
 
-Use `main` for normal builds. For performance work, start with the
-[integer strike experiment](#strike-experiments). It cut the cost of starting
-a cold chord in emu-xy. We have not tested it on OP-XY hardware.
+Use `main` for normal builds. The [integer strike experiment](#strike-experiments)
+cut the cost of starting a cold chord in emu-xy. It remains a test reference,
+not part of `main`. We have not tested it on OP-XY hardware.
 
 Illustration inspired by: [Slow Magic’s Roads](https://github.com/slowmagic222/slowp1/tree/claude/project-thread-m52igw/roads).
 
@@ -124,8 +124,15 @@ for its worst 64-frame block. The emulator deadline was 580,498 cycles.
 
 The integer engine cut the cold peak by 55.6% versus the reference.
 That saving does not apply to eight tracks playing over long releases.
-None of the [five follow-up trials](OPTIMIZATION_ROADMAP.md#overlapping-notes)
-improved that workload without a regression. The [device dropouts](reports/2027-01-01-wurli-7255b13/playback.md) remain unresolved.
+None of the [first five trials](OPTIMIZATION_ROADMAP.md#overlapping-notes)
+improved that workload without a regression.
+
+The [follow-up study](reports/2027-01-02-wurli-deep/README.md) tested four more
+changes on the historical emulator build. All four matched the reference
+samples on identical host inputs. All four shifted the first sound after
+Play and changed the recorded audio. We kept none of them.
+See [what failed and why](reports/2027-01-02-wurli-deep/DEAD-ENDS.md).
+The [device dropouts](reports/2027-01-01-wurli-7255b13/playback.md) remain unresolved.
 
 ### Archive tags
 

@@ -2,6 +2,25 @@
 
 ## 2027-01-02
 
+### Eight-track engine budget and rejected optimizations
+
+The [timing investigation](reports/2027-01-02-wurli-deep/README.md) used
+`912c06c` as an experimental reference, not a replacement for `main`.
+The engine accounted for 254,957–257,015 cycles of the 509,708-cycle
+aligned peak. Closing the gap there alone would require about 40–41%
+less work. The remaining cycles cannot all be assigned to the SDK.
+
+Cursor reduced the peak but moved audio three frames earlier. Cap and
+Law raised the peak. Continue reduced work on a cache hit but made the
+fill the new worst block without a note start or first pitch. Ramp had
+no playback hits. The [dead-end record](reports/2027-01-02-wurli-deep/DEAD-ENDS.md)
+lists what would justify another test.
+
+All 48 comparisons failed playback checks in both boot orders despite
+exact host results for matching input histories. The rolled Continue
+recordings had no common stop and did not count as a pair. These are
+historical emulator results. No candidate advanced to a device test.
+
 ### Cold strikes and overlapping notes
 
 Use `main` for normal builds. Neither [experimental branch](README.md#branches-and-sound-references)

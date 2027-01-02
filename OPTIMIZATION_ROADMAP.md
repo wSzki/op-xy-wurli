@@ -10,7 +10,7 @@ measures one voice. Both used `7255b13`. Neither times individual DSP stages.
 ## Overlapping notes
 
 **Keep `main` for normal builds. Use `perf/wurli-integer-strikes` at `912c06c`
-as the reference for the next experiment.** The [strike grid](https://github.com/wSzki/op-xy-wurli/blob/6c5d73a7f556692f08c1cf092c100836dbc2a339/reports/2027-01-01-strike-grid.md)
+as the experimental reference.** The [strike grid](https://github.com/wSzki/op-xy-wurli/blob/6c5d73a7f556692f08c1cf092c100836dbc2a339/reports/2027-01-01-strike-grid.md)
 met the emulator deadline for six cold notes but missed it for eight.
 The [integer engine](https://github.com/wSzki/op-xy-wurli/blob/912c06cdc34b568ea2a0ef710d0f9549ba34767d/reports/2027-01-01-integer-strikes.md)
 met both deadlines. Neither experiment changes `main` or establishes a fix on hardware.
@@ -52,7 +52,7 @@ those still had eight voices in the attack ramp and exceeded the target
 by 8,384 cycles. These peaks came from different blocks. Subtracting them
 does not measure the cost of an attack.
 
-### Next test
+### What changed before Play
 
 All five trials matched the reference samples on identical host inputs.
 The firmware schedules differed. With the second tremolo row, the first
@@ -60,14 +60,57 @@ pitched callback after Play came 0.975 ms later with profiling on and
 0.930 ms earlier with profiling off. Neither comparison measures audible
 latency on the device.
 
-1. Keep the DSP and Play inputs fixed. Compare an unchanged build with one that changes only the link layout.
-2. Trace the audio clock, queue and callback order from boot. Locate the first difference before attributing timing changes to the engine.
-3. Measure the overlapping voices and the early attack ramp separately. Charge only work that the timed trace can identify.
+The [follow-up study](reports/2027-01-02-wurli-deep/README.md) included a
+layout test with fixed DSP and Play inputs. An identical rebuild reproduced
+the timing and audio. Moving the read-only data by 32 bytes changed the
+event order **before Play**.
+On the aligned pattern, the first nonzero stereo frame came 88 frames later
+with profiling on and 87 frames earlier with profiling off. This shows
+sensitivity to layout. It does not identify the cause of each timing shift.
+Do not subtract a fixed correction from a trial.
 
-Repeated Apple Clang host estimates ranged from 8,300 to 66,200 instructions
-per voice per 64 frames. They establish neither the SDK recommendation
-of 15,000 nor the project goal of 13,000. Before any device trial, verify
-the audio task's stack boundary and interrupt reserve independently.
+### What the engine can change
+
+At the 509,708-cycle aligned peak, Wurli rendering accounted for
+254,957–257,015 cycles. Closing the gap through rendering alone would
+require a 40–41% cut at that event. The trace left 226,398 counter
+increments unassigned. Do not count them as SDK overhead.
+
+In the aligned pattern, **settled blocks** peaked at 383,868 cycles,
+below target. These blocks had renders but no starts, first pitches,
+pending notes, unfinished attacks, remaining noise or voice handoffs.
+The separate eight-track held-note test with matched velocities still
+reached 408,748 cycles.
+
+**Reject all four new changes.** The reed cursor lowered the aligned
+peak to 504,259 cycles but moved the first sound three frames earlier.
+Both pickup changes raised the peak. Reusing eight voices’ second blocks
+cut one event from 414,732 to 288,986 cycles. Filling the cache raised
+an earlier block to 422,986, the new peak without starts or first pitches.
+The rolled test had no valid pair for this change. A simulated single
+row of attack gains had no playback hits, so we did not build a ramp cache.
+
+All four changes matched the host reference on identical inputs but
+changed playback timing and audio. Reversing the boot order reproduced
+all 48 failed comparisons. See the [rejected approaches](reports/2027-01-02-wurli-deep/DEAD-ENDS.md)
+before repeating a loop or cache experiment.
+
+### Next test
+
+These timings apply only to the historical SDK integration. Open-XY
+`b5128e8` rejected the unchanged display interface. The study did not
+test later revisions.
+
+1. Check the display interface on the SDK revision selected for the next build. Establish a new reference before comparing DSP changes.
+2. Compare event order from boot and the first nonzero stereo frame after Play, with and without profiling. Keep the original audio timing.
+3. Measure the overlapping notes, unfinished attacks and settled voices separately. Include cache fills, misses and any new worst block.
+
+Earlier Apple Clang host estimates ranged from 8,300 to 66,200 instructions
+per voice per 64 frames. That range settled neither threshold. The three
+follow-up estimates for the integer reference were 16,300, 16,100 and
+16,100. All exceeded the SDK recommendation of 15,000 and the project
+goal of 13,000. These are not device cycles. Before any device trial,
+verify the audio task's stack boundary and interrupt reserve independently.
 
 See the [Blackfin+ and Open-XY references](reports/2027-01-02-blackfin-references.md)
 for the block timer, loop scheduling and limits on reuse across voices.
@@ -104,8 +147,10 @@ If the first strike fails, start with strike setup and block zero. If only overl
 ## 2. Reduce work without changing samples
 
 The [strike experiments](README.md#strike-experiments) supersede the first proposal below.
-Use the [overlap results](#overlapping-notes) before repeating any sustain work.
-The other proposals describe possible benefits, not measured savings.
+The [follow-up study](reports/2027-01-02-wurli-deep/README.md) tested specific
+loop and cache changes under proposals 2 and 3. Read the
+[rejection reasons](reports/2027-01-02-wurli-deep/DEAD-ENDS.md) before choosing a variant.
+The table describes hypotheses, not measured savings.
 
 | Priority | Experiment | Benefit to test | What could invalidate it |
 | --- | --- | --- | --- |
