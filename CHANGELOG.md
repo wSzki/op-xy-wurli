@@ -1,26 +1,23 @@
 # Wurli changelog
 
-## Experimental branch only: `perf/wurli-integer-strikes`
-
-- 2027-01-02: [Build the integer experiment with upstream Open-XY](README.md#build) for per-note velocity. The illustrated keys stay at rest without optional [held-key feedback](https://github.com/etcetc000/open-xy/pull/1037). No engine change.
-- Document [sustained playback targets](OPTIMIZATION_ROADMAP.md#sustained-playback-targets) for the next experiment.
-- Eight fresh mixed-velocity notes no longer repeated audio in emu-xy. The eight-track peak barely changed. [Measurements, timing differences and device limits](reports/2027-01-01-integer-strikes.md). Not a release.
-
-## Experimental branch only: `perf/wurli-strike-grid`
-
-- Reduce the peak cost of fresh strikes at noncentral Vel Sens. Eight cold notes still repeat audio in emu-xy. On a clean pattern, one chord reached Wurli 64 frames earlier. [Results and limits](reports/2027-01-01-strike-grid.md). Not a release.
-
 ## Unreleased
 
+- 2027-01-02: Use [integer strikes](reports/2027-01-01-integer-strikes.md) from `1a998e0` for normal builds. Eight fresh mixed-velocity notes no longer repeated audio in timed emu-xy. The eight-track peak barely changed.
+- 2027-01-02: Record the [OP-XY hardware sweep](reports/2027-01-02-hardware/report.md) for `1a998e0`. The highest single-voice mean (4.019%) and peak (8.339%) exceeded the SDK's 3.5% recommendation. The separate two-voice Wurli mix averaged 4.602% and peaked at 34.684%. Neither benchmark tests project playback on the device.
+- 2027-01-02: Replay eight Wurli tracks in timed emu-xy. All 512 attacks played without a missed deadline. The [Play and Diagnostic peaks](WORKLOG.md#eight-wurli-tracks-in-timed-emu-xy) still exceeded the [70% target](OPTIMIZATION_ROADMAP.md#sustained-playback-targets).
 - 2027-01-02: [Build with upstream Open-XY](README.md#build) for per-note velocity. The illustrated keys stay at rest without optional [held-key feedback](https://github.com/etcetc000/open-xy/pull/1037). No engine change.
 - 2027-01-02: Publish the [eight-track timing reports and logs](reports/2027-01-02-wurli-deep/README.md) and [rejected approaches](reports/2027-01-02-wurli-deep/DEAD-ENDS.md). All four trials shifted audio playback. No engine or firmware change.
-- 2027-01-02: Document the [strike experiments](README.md#branches-and-sound-references) and why none of the [overlapping-note trials](OPTIMIZATION_ROADMAP.md#overlapping-notes) qualified. No change to the engine on `main`.
+- 2027-01-02: Document the [strike experiments](README.md#branches-and-sound-references) and why none of the [overlapping-note trials](OPTIMIZATION_ROADMAP.md#overlapping-notes) qualified.
 - Document [OP-XY sequencer dropouts and stock engine comparisons](reports/2027-01-01-wurli-7255b13/playback.md). Some patterns missed deadlines even with Speaker at zero.
 - Use `main` for new builds. The branch switch preserves the sound of `perf/wurli-fixed-strike` at `979efe2`. [Earlier versions](README.md#branches-and-sound-references) remain available.
 - Reduce work on simultaneous strikes and ringing chords without changing the rendered samples, voice limit or releases. The eight-track stress replay no longer repeated its opening chord in emu-xy. The [OP-XY hardware sweep](reports/2027-01-01-wurli-7255b13/report.md) measures one voice. Eight-track timing on the device remains unverified.
 - Reuse matching attacks to reduce crackles on repeated sequencer chords. Low notes and changes to Vel Sens also need less work in the tested patterns. The first chord with new settings can still crackle.
 - Fix Hammer, Attack and Stretch at 50. Their Shift positions are inactive. Older sounds that changed these controls now use the centered sound.
 - Keep Vel Sens adjustable in Auto and precompute the touch curve for all 101 settings and 127 velocities. Fixed strikes still bypass Vel Sens.
+
+## Experimental branch only: `perf/wurli-strike-grid`
+
+- Reduce the peak cost of fresh strikes at noncentral Vel Sens. Eight cold notes still repeat audio in emu-xy. On a clean pattern, one chord reached Wurli 64 frames earlier. [Results and limits](reports/2027-01-01-strike-grid.md). Not a release.
 
 ## 2026-12-30
 

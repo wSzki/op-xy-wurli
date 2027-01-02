@@ -1,0 +1,17 @@
+{
+  "cpu": {
+    "benchmark": "opxy-synth-c8-sweep-v1",
+    "commit": "1a998e00c73b012062e8eae8d9ec7929cc0f14ad",
+    "firmware_sha256": "6214a33b95d779fe48950aaf2e73f4334f9033c84185a9d71baf482a174d82e1",
+    "runs": 1,
+    "block_percent": 4.019226,
+    "peak_percent": 8.339055,
+    "midpoint_percent": 3.880369,
+    "combined_percent": 3.143359,
+    "worst_setting": {
+      "control": 3,
+      "label": "Speaker",
+      "value": 268435455
+    }
+  }
+}

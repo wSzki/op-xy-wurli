@@ -1,10 +1,25 @@
 # Wurli optimization roadmap
 
+## Hardware baseline
+
+`main` now uses integer strikes. Tag [`v1.0.0`](https://github.com/wSzki/op-xy-wurli/tree/v1.0.0)
+pins the measured source (`1a998e0`), not the merge. The Trio diagnostic
+build used OP-XY 1.2.1 and Open-XY `6a4e0a3` with held pitches (#1037) and
+live mute (#1059). One capture returned all 279 expected reports without errors.
+
+- [Single-voice catalog sweep](reports/2027-01-02-hardware/report.md): highest mean **4.019%**, highest block **8.339%** of the 580,352-cycle budget. Both exceed the recommended 3.5%.
+- [Separate mix workload](https://github.com/etcetc000/open-xy/blob/6a4e0a326cbdacf9df1a6829e31a14f5d5b7565c/docs/profiling.md#synths-together): Wurli alone, two held voices, **34.684%** peak. The cause is unknown. The mix excludes stock envelope, filter and mixing. It does not contribute to the catalog figures.
+
+Both workloads are synthetic. Neither measures project playback. Repeat the
+isolated mix separately from the affected and clean projects below.
+The [audio task’s stack margin](reports/2027-01-01-integer-strikes.md#why-neither-232-nor-264-bytes-is-safe-to-budget)
+and interrupt reserve remain unknown.
+
 ## Sustained playback targets
 
-**Next experiment, not a result.** Start a separate branch from `perf/wurli-integer-strikes` at `aeeb9dc`.
-Keep the integer strike calculation. The [eight-track replay](reports/2027-01-01-integer-strikes.md#historical-attacks-and-stress-tests)
-used no fresh strike calculations. To reduce its cost, measure the work that repeats while notes ring.
+The [historical eight-track replay](reports/2027-01-01-integer-strikes.md#historical-attacks-and-stress-tests)
+used no fresh strike calculations. Keep integer strikes and measure the work
+that repeats while notes ring. These targets are separate from the hardware sweep.
 
 | Measure | Integer baseline | Proposed target |
 |---|---:|---:|
@@ -24,9 +39,6 @@ Do not convert host instructions to device cycles or divide a whole playback blo
 4. Repeat the cold chords, pitch automation, retriggers and all 18 stress cases. Reject new dropouts, lost voices or sample differences on identical inputs.
 5. Record rejected changes as well as gains. Keep all five modes, full velocity response, polyphony and natural tails.
 
-Before any device trial, [verify the audio task's stack margin](reports/2027-01-01-integer-strikes.md#why-neither-232-nor-264-bytes-is-safe-to-budget).
-The emulator cannot establish that margin. Hardware playback and a merge remain separate decisions.
-
 ## Original hardware investigation
 
 **Find what changed in the late block.** On the OP-XY, tracks 1, 2 and 4
@@ -38,11 +50,10 @@ measures one voice. Both used `7255b13`. Neither times individual DSP stages.
 
 ## Overlapping notes
 
-**Keep `main` for normal builds. Use `perf/wurli-integer-strikes` at `912c06c`
-as the experimental reference.** The [strike grid](https://github.com/wSzki/op-xy-wurli/blob/6c5d73a7f556692f08c1cf092c100836dbc2a339/reports/2027-01-01-strike-grid.md)
-met the emulator deadline for six cold notes but missed it for eight.
-The [integer engine](https://github.com/wSzki/op-xy-wurli/blob/912c06cdc34b568ea2a0ef710d0f9549ba34767d/reports/2027-01-01-integer-strikes.md)
-met both deadlines. Neither experiment changes `main` or establishes a fix on hardware.
+The [strike grid](reports/2027-01-01-strike-grid.md) met the emulator deadline
+for six cold notes but missed it for eight. The [integer engine](reports/2027-01-01-integer-strikes.md)
+met both deadlines. The studies below used `912c06c` as their integer reference,
+not the later Trio build. They do not establish a fix on hardware.
 
 ### Eight-track playback, 2027-01-02
 
@@ -127,10 +138,10 @@ before repeating a loop or cache experiment.
 ### Next test
 
 These timings apply only to the historical SDK integration. Open-XY
-`b5128e8` rejected the unchanged display interface. The study did not
-test later revisions.
+`b5128e8` rejected the display interface used in that study. The
+[current build](README.md#build) supports the newer interface.
 
-1. Check the display interface on the SDK revision selected for the next build. Establish a new reference before comparing DSP changes.
+1. Establish a fresh playback reference with the measured machine source and a fixed SDK and layout before comparing DSP changes.
 2. Compare event order from boot and the first nonzero stereo frame after Play, with and without profiling. Keep the original audio timing.
 3. Measure the overlapping notes, unfinished attacks and settled voices separately. Include cache fills, misses and any new worst block.
 
@@ -138,8 +149,7 @@ Earlier Apple Clang host estimates ranged from 8,300 to 66,200 instructions
 per voice per 64 frames. That range settled neither threshold. The three
 follow-up estimates for the integer reference were 16,300, 16,100 and
 16,100. All exceeded the SDK recommendation of 15,000 and the project
-goal of 13,000. These are not device cycles. Before any device trial,
-verify the audio task's stack boundary and interrupt reserve independently.
+goal of 13,000. These are not device cycles.
 
 See the [Blackfin+ and Open-XY references](reports/2027-01-02-blackfin-references.md)
 for the block timer, loop scheduling and limits on reuse across voices.
@@ -157,7 +167,7 @@ OP-XY measurements of new chords and retriggers over further approximations.
 ### What the baseline tells us
 
 - **First chord:** In [50 timed emu-xy comparisons](WORKLOG.md#timed-comparison), affected attacks fell from 46 to 2 out of 836. Both remaining attacks opened altered-pitch 3+3+1+1 patterns, one rapid and one spaced. The reported solo-track problem still needs a device capture.
-- **Repeated chords:** Wurli remembers 16 strike responses and eight first blocks. [Matching attacks got cheaper](WORKLOG.md#sound-and-cost). Misses can cost more. A larger cache cannot supply a combination it has never seen.
+- **Repeated chords:** This baseline remembered 16 strike responses and eight first blocks. [Matching attacks got cheaper](WORKLOG.md#sound-and-cost). Misses can cost more. A larger cache cannot supply a combination it has never seen.
 - **Sustain:** The SDK host estimate at the heaviest setting was about 22,200 instructions per voice block. Reaching 15,000 would require about 32% less work by that measure. Neither number measures a device deadline.
 - **Release:** In the [rapid 4+4 comparison](WORKLOG.md#isolating-the-track-envelope), the stock M2 Amp release changed how many old voices occupied slots. Keep Wurli Decay separate. Do not shorten saved releases to improve a score.
 

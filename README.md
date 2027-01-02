@@ -1,16 +1,14 @@
 # Wurli
 
-> **`perf/wurli-integer-strikes` is an emulator experiment, not a release.** Use `main` for normal builds.
-> In the original emulator test, eight fresh notes met the deadline. Sustained eight-track load barely changed.
-> Device stack headroom remains unknown. [Measurements and limits](reports/2027-01-01-integer-strikes.md).
-
 ![Wurli in emu-xy, with four knobs on a silver panel above the keys](assets/wurli.png)
 
 A Wurlitzer 200A electric piano for the OP-XY, based on [openwurli](https://github.com/hal0zer0/openwurli).
 Play softly for a rounded attack. Dig in for more bite and bark.
 Each note in a chord responds to its own velocity.
 
-See [Branches and sound references](#branches-and-sound-references) to compare earlier versions.
+Use `main` for normal builds. It now includes the [integer strike calculation](#strike-experiments).
+Tag [`v1.0.0`](https://github.com/wSzki/op-xy-wurli/tree/v1.0.0) identifies the
+[source measured on the OP-XY](#hardware-measurements), not the later merge into `main`.
 
 Illustration inspired by: [Slow Magic’s Roads](https://github.com/slowmagic222/slowp1/tree/claude/project-thread-m52igw/roads).
 
@@ -65,7 +63,7 @@ Wurli remembers 16 calculated strikes and the first 64-frame block of 16 recent 
 It reuses a block only if the full pitch sequence, controls, touch and starting tremolo phase match.
 The next block responds to bends and live controls as usual. This does not shorten releases or limit polyphony.
 
-On this branch, Wurli uses integer arithmetic for parts of the strike calculation
+Wurli uses integer arithmetic for parts of the strike calculation
 at exact native pitches from MIDI 33 to 96 and all 101 Vel Sens settings.
 It still calculates off-grid strikes without rounding the inputs.
 
@@ -73,9 +71,22 @@ Voices share a tremolo gain curve only when phase, rate, depth and start offset
 match. Each voice keeps its own phase and speaker history, even at dry mix.
 All five modes decay naturally. The [−90 dB experiment](WORKLOG.md#expression-and-quiet-tails)
 did not improve eight-track playback and is not enabled.
-In [OP-XY playback tests](reports/2027-01-01-wurli-7255b13/playback.md),
+
+## Hardware measurements
+
+The [catalog sweep](reports/2027-01-02-hardware/report.md) measured one voice
+on an OP-XY running the Trio diagnostic build of OS 1.2.1. The highest mean
+was **4.019%** of the block budget (Speaker 12.5%). The highest single block
+was **8.339%** (Bark 75%). Both exceed the SDK’s 3.5% recommendation.
+See the [catalog CPU record](reports/2027-01-02-hardware/catalog-cpu.json).
+
+A separate mix test with Wurli alone and two voices peaked at **34.684%**.
+The cause is unknown. This spike is not part of the catalog sweep.
+
+Both tests were synthetic. Neither tested project playback or established
+audio stack headroom. On an [earlier build](reports/2027-01-01-wurli-7255b13/playback.md),
 one three-track pattern played cleanly and another missed deadlines.
-See the [optimization roadmap](OPTIMIZATION_ROADMAP.md) for the next tests.
+Those dropouts remain unresolved. See the [optimization roadmap](OPTIMIZATION_ROADMAP.md).
 
 ## Build
 
@@ -98,8 +109,9 @@ python ../open-xy/sdk.py toolchain fetch
 python ../open-xy/sdk.py compile --machine . --out ../build/module
 ```
 
-The playback and timing reports describe the builds named in each report,
-not this SDK revision.
+The diagnostic build used Wurli `v1.0.0` (`1a998e0`) and the pinned SDK above
+with held pitches (#1037) and [live mute](https://github.com/etcetc000/open-xy/pull/1059).
+Earlier reports describe their own builds.
 
 ## Regenerate the tables
 
@@ -129,16 +141,17 @@ change the sound.
 
 | Branch | Commit at migration | Purpose |
 |---|---|---|
-| `main` | `979efe2` | Default branch for normal builds. Neither strike experiment below is part of `main`. |
+| `main` | `979efe2` | Default branch. Later adopted integer strikes from `perf/wurli-integer-strikes`. |
 | `perf/wurli-fixed-strike` | `979efe2` | Source of `main`. Reuses matching attacks and tremolo curves. Keeps natural harmonic tails. |
 | `perf/bit-exact` | `51959be` | Earlier optimization branch. Precomputes reed strikes and filtered hammer noise. |
 | `master` | `51959be` | Former default. Same code as `perf/bit-exact`, not the original engine. |
 
 ### Strike experiments
 
-The test starts eight mixed-velocity notes together **on one track**, with
-no saved strikes to reuse. The reference (`7255b13`) needed 935,265 cycles
-for its worst 64-frame block. The emulator deadline was 580,498 cycles.
+These historical emu-xy reports predate the merge. Their test starts eight
+mixed-velocity notes together **on one track**, with no saved strikes to reuse.
+The reference (`7255b13`) needed 935,265 cycles for its worst 64-frame block.
+The emulator deadline was 580,498 cycles.
 
 | Experimental branch | Test report | Peak cycles | Audio repeats |
 |---|---|---:|---:|
@@ -146,7 +159,7 @@ for its worst 64-frame block. The emulator deadline was 580,498 cycles.
 | [`perf/wurli-integer-strikes`](https://github.com/wSzki/op-xy-wurli/tree/perf/wurli-integer-strikes) | [912c06c](https://github.com/wSzki/op-xy-wurli/blob/912c06cdc34b568ea2a0ef710d0f9549ba34767d/reports/2027-01-01-integer-strikes.md) | 414,867 | 0 |
 
 The integer engine cut the cold peak by 55.6% versus the reference.
-That saving does not apply to eight tracks playing over long releases.
+With eight tracks starting together over long releases, the peak fell only 0.3%.
 None of the [first five trials](OPTIMIZATION_ROADMAP.md#overlapping-notes)
 improved that workload without a regression.
 
@@ -155,7 +168,6 @@ changes on the historical emulator build. All four matched the reference
 samples on identical host inputs. All four shifted the first sound after
 Play and changed the recorded audio. We kept none of them.
 See [what failed and why](reports/2027-01-02-wurli-deep/DEAD-ENDS.md).
-The [device dropouts](reports/2027-01-01-wurli-7255b13/playback.md) remain unresolved.
 
 ### Archive tags
 
@@ -187,8 +199,8 @@ This checks the voicing by ear. The four-control engine cannot run the full sixt
 ## Compare host audio
 
 The reference for both strike experiments is `7255b13`. To compare an
-older sixteen-control engine, set `ref` to `archive/expressive` or
-`archive/first-optimized` instead. The test centers Hammer, Attack and
+older sixteen-control engine, set `ref` to `ee3b5aa` (before attack reuse),
+`archive/expressive` or `archive/first-optimized`. The test centers Hammer, Attack and
 Stretch at 50. It then sends old values to the current engine, which
 ignores those slots. Both comparisons should match byte for byte.
 
