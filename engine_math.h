@@ -14,6 +14,9 @@ const float PI_F = 3.14159265358979f;
 namespace math {
 
 // 2^x for x in [0, 1), degree-6 Chebyshev fit.
+// The host oracle uses volatile products to prevent fused multiply-add.
+// Blackfin already rounds each product; keep its intermediates in registers.
+template<class Product = float>
 inline float exp2_frac(float x) {
     const float c0 = 1.0f;
     const float c1 = 0.69314682f;
@@ -22,7 +25,13 @@ inline float exp2_frac(float x) {
     const float c4 = 0.00968619f;
     const float c5 = 0.00123824f;
     const float c6 = 0.00021871f;
-    return ((((((c6 * x + c5) * x + c4) * x + c3) * x + c2) * x + c1) * x + c0);
+    const Product p5 = c6 * x;
+    const Product p4 = (p5 + c5) * x;
+    const Product p3 = (p4 + c4) * x;
+    const Product p2 = (p3 + c3) * x;
+    const Product p1 = (p2 + c2) * x;
+    const Product p0 = (p1 + c1) * x;
+    return p0 + c0;
 }
 
 // floor(x + 0.5) for inputs whose rounded result fits int, without <cmath>.
@@ -35,6 +44,7 @@ inline int round_nearest(float x) {
 // 2^x for any double x: integer part by bit assembly, fraction by polynomial.
 // The argument is taken as double so callers can scale it (x * log2 e) without
 // losing the exponent at large |x|.
+template<class Product = float>
 inline float exp2f_impl(double x) {
     const double t = x + 0.5;
     const double tf = (double)(long long)t;
@@ -42,9 +52,9 @@ inline float exp2f_impl(double x) {
     const float f = (float)(x - (double)xi);    // in [-0.5, 0.5]
     float m;
     if (f >= 0.0f) {
-        m = exp2_frac(f);
+        m = exp2_frac<Product>(f);
     } else {
-        m = 1.0f / exp2_frac(-f);               // -f in (0, 0.5]
+        m = 1.0f / exp2_frac<Product>(-f);      // -f in (0, 0.5]
     }
     union { float f; unsigned u; } v;
     v.f = m;

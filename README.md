@@ -1,14 +1,16 @@
 # Wurli
 
+> **`perf/wurli-integer-strikes` is an emulator experiment, not a release.** Use `main` for normal builds.
+> In the original emulator test, eight fresh notes met the deadline. Sustained eight-track load barely changed.
+> Device stack headroom remains unknown. [Measurements and limits](reports/2027-01-01-integer-strikes.md).
+
 ![Wurli in emu-xy, with four knobs on a silver panel above the keys](assets/wurli.png)
 
 A Wurlitzer 200A electric piano for the OP-XY, based on [openwurli](https://github.com/hal0zer0/openwurli).
 Play softly for a rounded attack. Dig in for more bite and bark.
 Each note in a chord responds to its own velocity.
 
-Use `main` for normal builds. The [integer strike experiment](#strike-experiments)
-cut the cost of starting a cold chord in emu-xy. It remains a test reference,
-not part of `main`. We have not tested it on OP-XY hardware.
+See [Branches and sound references](#branches-and-sound-references) to compare earlier versions.
 
 Illustration inspired by: [Slow Magic’s Roads](https://github.com/slowmagic222/slowp1/tree/claude/project-thread-m52igw/roads).
 
@@ -63,6 +65,10 @@ Wurli remembers 16 calculated strikes and the first 64-frame block of 16 recent 
 It reuses a block only if the full pitch sequence, controls, touch and starting tremolo phase match.
 The next block responds to bends and live controls as usual. This does not shorten releases or limit polyphony.
 
+On this branch, Wurli uses integer arithmetic for parts of the strike calculation
+at exact native pitches from MIDI 33 to 96 and all 101 Vel Sens settings.
+It still calculates off-grid strikes without rounding the inputs.
+
 Voices share a tremolo gain curve only when phase, rate, depth and start offset
 match. Each voice keeps its own phase and speaker history, even at dry mix.
 All five modes decay naturally. The [−90 dB experiment](WORKLOG.md#expression-and-quiet-tails)
@@ -97,15 +103,22 @@ not this SDK revision.
 
 ## Regenerate the tables
 
-Normal builds use the checked-in headers. After changing the model, regenerate both headers in order from the repository root:
+Normal builds use the checked-in headers. To regenerate all three from scratch, run these commands
+from the repository root. Generate `strike_tables.h` before `factors.h`. Neither generator needs an existing `factors.h`.
 
 ```sh
-SDK=../open-xy
-python3 tools/gen_tables.py
-tmp=$(mktemp -d)
-c++ -std=c++17 -ffp-contract=off -I"$SDK/sdk/include" tools/gen_strikes.cpp -o "$tmp/gen_strikes" &&
-  "$tmp/gen_strikes" > "$tmp/strike_tables.h" &&
+(
+  set -e
+  SDK=../open-xy
+  tmp=$(mktemp -d)
+  python3 tools/gen_tables.py
+  c++ -std=c++17 -ffp-contract=off -I. -I"$SDK/sdk/include" tools/gen_strikes.cpp -o "$tmp/gen_strikes"
+  "$tmp/gen_strikes" > "$tmp/strike_tables.h"
   mv "$tmp/strike_tables.h" strike_tables.h
+  c++ -std=c++17 -ffp-contract=off -I. -I"$SDK/sdk/include" tools/gen_factors.cpp -o "$tmp/gen_factors"
+  "$tmp/gen_factors" > "$tmp/factors.h"
+  mv "$tmp/factors.h" factors.h
+)
 ```
 
 ## Branches and sound references
@@ -173,8 +186,8 @@ This checks the voicing by ear. The four-control engine cannot run the full sixt
 
 ## Compare host audio
 
-The default reference is `ee3b5aa`, before attack reuse. To compare an older
-sixteen-control engine, set `ref` to `archive/expressive` or
+The reference for both strike experiments is `7255b13`. To compare an
+older sixteen-control engine, set `ref` to `archive/expressive` or
 `archive/first-optimized` instead. The test centers Hammer, Attack and
 Stretch at 50. It then sends old values to the current engine, which
 ignores those slots. Both comparisons should match byte for byte.
@@ -184,7 +197,7 @@ ignores those slots. Both comparisons should match byte for byte.
   set -e
   SDK=../open-xy
   tmp=$(mktemp -d)
-  ref=ee3b5aa5bd35236c903855b7a1669c6867a74860
+  ref=7255b13286c7e0f4f3e653ddb39df0f400e73480
   git archive --prefix=reference/ "$ref" | tar -xf - -C "$tmp"
   for version in reference current; do
     root=.

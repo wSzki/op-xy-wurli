@@ -2,66 +2,42 @@
 
 ## 2027-01-02
 
-### Upstream SDK for normal builds
+### Upstream SDK for the integer experiment
 
 Pin [Open-XY staging](https://github.com/etcetc000/open-xy/commit/6a4e0a326cbdacf9df1a6829e31a14f5d5b7565c)
 instead of the trio fork. SDK `^2.1` supplies per-note velocity through
 `synthVelocity`. Only the native held-key display needs [#1037](https://github.com/etcetc000/open-xy/pull/1037).
-The DSP is unchanged. Earlier playback results apply only to the builds measured.
-
-The native build reads the reports as machine inputs. Split the elapsed logs
-into [three parts](reports/2027-01-02-wurli-deep/README.md#reading-the-logs)
-to meet the 16 MiB file limit without changing the archive bytes.
-
-### Eight-track engine budget and rejected optimizations
-
-The [timing investigation](reports/2027-01-02-wurli-deep/README.md) used
-`912c06c` as an experimental reference, not a replacement for `main`.
-The engine accounted for 254,957–257,015 cycles of the 509,708-cycle
-aligned peak. Closing the gap there alone would require about 40–41%
-less work. The remaining cycles cannot all be assigned to the SDK.
-
-Cursor reduced the peak but moved audio three frames earlier. Cap and
-Law raised the peak. Continue reduced work on a cache hit but made the
-fill the new worst block without a note start or first pitch. Ramp had
-no playback hits. The [dead-end record](reports/2027-01-02-wurli-deep/DEAD-ENDS.md)
-lists what would justify another test.
-
-All 48 comparisons failed playback checks in both boot orders despite
-exact host results for matching input histories. The rolled Continue
-recordings had no common stop and did not count as a pair. These are
-historical emulator results. No candidate advanced to a device test.
-
-### Cold strikes and overlapping notes
-
-Use `main` for normal builds. Neither [experimental branch](README.md#branches-and-sound-references)
-has merged into `main`. These timed emu-xy replays do not establish a fix
-for the [OP-XY dropouts](reports/2027-01-01-wurli-7255b13/playback.md).
-
-On one track, eight mixed-velocity notes needed fresh strikes after a
-change to Vel Sens. The worst 64-frame block took 935,265 cycles on
-`7255b13`. The strike grid (`6c5d73a`) reduced that peak to 653,500
-cycles but still repeated audio. Integer strikes (`912c06c`) took
-414,867 cycles, below the 580,498-cycle deadline, with no repeat or skip.
-
-The eight-track test started new notes over long releases at 120 BPM.
-None of its 128 starts needed a fresh strike. Across three boots the
-integer engine peaked at 509,708 cycles with all tracks aligned.
-Delaying half the tracks by one sixteenth reduced the peak to 433,553.
-Both exceeded the 70% target of 406,348 cycles.
-
-None of the [five overlapping-note trials](OPTIMIZATION_ROADMAP.md#overlapping-notes)
-qualified. A second tremolo gain row lowered the aligned peak to 491,562
-cycles but raised the peak without starts or first pitches from 414,732
-to 418,877. All five trials matched host samples on identical inputs,
-but the emulator delivered callbacks at different times.
-
-The SDK host estimates ranged from 8,300 to 66,200 instructions per voice
-per 64 frames with Apple Clang and 11,500 to 18,000 with GCC 16.
-Neither range establishes the SDK recommendation of 15,000 or the project
-goal of 13,000. Neither experimental branch has hardware qualification.
+The integer DSP is unchanged. The timing and stack figures below describe
+the earlier build, not this SDK revision.
 
 ## 2027-01-01
+
+### Next experiment: sustained playback
+
+Target the cost of ringing notes next. The [sustained playback targets](OPTIMIZATION_ROADMAP.md#sustained-playback-targets)
+are a plan, not an implemented change. Whole-block timings in emu-xy cannot establish
+a per-track speedup. We have not tested this experiment on the OP-XY.
+
+### Integer strikes (experimental branch only)
+
+The [integer version](reports/2027-01-01-integer-strikes.md) brought the cold eight-note peak
+to 414,867 cycles. All 352 historical and neutral attacks passed. Across 2,248 stress starts,
+the emulator reported no late blocks, repeats, skips or governor cuts. The eight-track peak
+remained close to the reference. The two pitch-control peaks increased.
+
+The host reference matched across all 820,928 native combinations. The 64-frame offset
+recurs every eight bars before synthesis. Common render calls match, but full recordings differ.
+Reserve 680 bytes for the linked callback, not the SDK's 232. The cold eight reached 608.
+Keep `perf/wurli-integer-strikes` separate. Stock task headroom and device playback remain unverified.
+
+### Strike grid (experimental branch only)
+
+In timed emu-xy, the [strike grid](reports/2027-01-01-strike-grid.md) reduced the worst block
+for six cold, mixed-velocity notes from 733,236 to 518,151 cycles.
+Eight still took 653,500 cycles against a 580,498-cycle deadline.
+Three more paired boots per chord reproduced both results. Host audio matched `7255b13`.
+On the normal five-note control, loop two reached Wurli one block earlier. All 34,514 paired render calls matched.
+Keep `perf/wurli-strike-grid` separate from `main`. No hardware test.
 
 ### Sequencer playback on the OP-XY
 
