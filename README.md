@@ -6,8 +6,9 @@ A Wurlitzer 200A electric piano for the OP-XY, based on [openwurli](https://gith
 Play softly for a rounded attack. Dig in for more bite and bark.
 Each note in a chord responds to its own velocity.
 
-Use `main` for new work. See [Branches and sound references](#branches-and-sound-references)
-to compare the current instrument with an earlier version.
+Use `main` for normal builds. For performance work, start with the
+[integer strike experiment](#strike-experiments). It cut the cost of starting
+a cold chord in emu-xy. We have not tested it on OP-XY hardware.
 
 Illustration inspired by: [Slow Magic’s Roads](https://github.com/slowmagic222/slowp1/tree/claude/project-thread-m52igw/roads).
 
@@ -100,15 +101,33 @@ c++ -std=c++17 -ffp-contract=off -I"$SDK/sdk/include" tools/gen_strikes.cpp -o "
 ## Branches and sound references
 
 On 2027-01-01, `main` replaced `master` as the default branch. We started
-`main` at `979efe2` because the latest eight-track optimizations were on
-`perf/wurli-fixed-strike`. The move itself did not change the sound.
+`main` at `979efe2` on `perf/wurli-fixed-strike`. The move itself did not
+change the sound.
 
 | Branch | Commit at migration | Purpose |
 |---|---|---|
-| `main` | `979efe2` | Active development. Start new experiments here. |
+| `main` | `979efe2` | Default branch for normal builds. Neither strike experiment below is part of `main`. |
 | `perf/wurli-fixed-strike` | `979efe2` | Source of `main`. Reuses matching attacks and tremolo curves. Keeps natural harmonic tails. |
 | `perf/bit-exact` | `51959be` | Earlier optimization branch. Precomputes reed strikes and filtered hammer noise. |
 | `master` | `51959be` | Former default. Same code as `perf/bit-exact`, not the original engine. |
+
+### Strike experiments
+
+The test starts eight mixed-velocity notes together **on one track**, with
+no saved strikes to reuse. The reference (`7255b13`) needed 935,265 cycles
+for its worst 64-frame block. The emulator deadline was 580,498 cycles.
+
+| Experimental branch | Test report | Peak cycles | Audio repeats |
+|---|---|---:|---:|
+| [`perf/wurli-strike-grid`](https://github.com/wSzki/op-xy-wurli/tree/perf/wurli-strike-grid) | [6c5d73a](https://github.com/wSzki/op-xy-wurli/blob/6c5d73a7f556692f08c1cf092c100836dbc2a339/reports/2027-01-01-strike-grid.md) | 653,500 | 1 |
+| [`perf/wurli-integer-strikes`](https://github.com/wSzki/op-xy-wurli/tree/perf/wurli-integer-strikes) | [912c06c](https://github.com/wSzki/op-xy-wurli/blob/912c06cdc34b568ea2a0ef710d0f9549ba34767d/reports/2027-01-01-integer-strikes.md) | 414,867 | 0 |
+
+The integer engine cut the cold peak by 55.6% versus the reference.
+That saving does not apply to eight tracks playing over long releases.
+None of the [five follow-up trials](OPTIMIZATION_ROADMAP.md#overlapping-notes)
+improved that workload without a regression. The [device dropouts](reports/2027-01-01-wurli-7255b13/playback.md) remain unresolved.
+
+### Archive tags
 
 Use the archive tags below for repeatable comparisons. Keep them at these commits even if the branches move.
 

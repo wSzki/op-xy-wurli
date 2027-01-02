@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 2027-01-02: Document the [strike experiments](README.md#branches-and-sound-references) and why none of the [overlapping-note trials](OPTIMIZATION_ROADMAP.md#overlapping-notes) qualified. No change to the engine on `main`.
 - Document [OP-XY sequencer dropouts and stock engine comparisons](reports/2027-01-01-wurli-7255b13/playback.md). Some patterns missed deadlines even with Speaker at zero.
 - Use `main` for new builds. The branch switch preserves the sound of `perf/wurli-fixed-strike` at `979efe2`. [Earlier versions](README.md#branches-and-sound-references) remain available.
 - Reduce work on simultaneous strikes and ringing chords without changing the rendered samples, voice limit or releases. The eight-track stress replay no longer repeated its opening chord in emu-xy. The [OP-XY hardware sweep](reports/2027-01-01-wurli-7255b13/report.md) measures one voice. Eight-track timing on the device remains unverified.

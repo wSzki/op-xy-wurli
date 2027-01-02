@@ -1,5 +1,36 @@
 # Wurli worklog
 
+## 2027-01-02
+
+### Cold strikes and overlapping notes
+
+Use `main` for normal builds. Neither [experimental branch](README.md#branches-and-sound-references)
+has merged into `main`. These timed emu-xy replays do not establish a fix
+for the [OP-XY dropouts](reports/2027-01-01-wurli-7255b13/playback.md).
+
+On one track, eight mixed-velocity notes needed fresh strikes after a
+change to Vel Sens. The worst 64-frame block took 935,265 cycles on
+`7255b13`. The strike grid (`6c5d73a`) reduced that peak to 653,500
+cycles but still repeated audio. Integer strikes (`912c06c`) took
+414,867 cycles, below the 580,498-cycle deadline, with no repeat or skip.
+
+The eight-track test started new notes over long releases at 120 BPM.
+None of its 128 starts needed a fresh strike. Across three boots the
+integer engine peaked at 509,708 cycles with all tracks aligned.
+Delaying half the tracks by one sixteenth reduced the peak to 433,553.
+Both exceeded the 70% target of 406,348 cycles.
+
+None of the [five overlapping-note trials](OPTIMIZATION_ROADMAP.md#overlapping-notes)
+qualified. A second tremolo gain row lowered the aligned peak to 491,562
+cycles but raised the peak without starts or first pitches from 414,732
+to 418,877. All five trials matched host samples on identical inputs,
+but the emulator delivered callbacks at different times.
+
+The SDK host estimates ranged from 8,300 to 66,200 instructions per voice
+per 64 frames with Apple Clang and 11,500 to 18,000 with GCC 16.
+Neither range establishes the SDK recommendation of 15,000 or the project
+goal of 13,000. Neither experimental branch has hardware qualification.
+
 ## 2027-01-01
 
 ### Sequencer playback on the OP-XY

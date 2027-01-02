@@ -7,6 +7,70 @@ The [playback captures](reports/2027-01-01-wurli-7255b13/playback.md)
 measure the whole device. The [hardware sweep](reports/2027-01-01-wurli-7255b13/report.md)
 measures one voice. Both used `7255b13`. Neither times individual DSP stages.
 
+## Overlapping notes
+
+**Keep `main` for normal builds. Use `perf/wurli-integer-strikes` at `912c06c`
+as the reference for the next experiment.** The [strike grid](https://github.com/wSzki/op-xy-wurli/blob/6c5d73a7f556692f08c1cf092c100836dbc2a339/reports/2027-01-01-strike-grid.md)
+met the emulator deadline for six cold notes but missed it for eight.
+The [integer engine](https://github.com/wSzki/op-xy-wurli/blob/912c06cdc34b568ea2a0ef710d0f9549ba34767d/reports/2027-01-01-integer-strikes.md)
+met both deadlines. Neither experiment changes `main` or establishes a fix on hardware.
+
+### Eight-track playback, 2027-01-02
+
+In timed emu-xy, each track played steps 1, 5, 9 and 13 for four bars at
+120 BPM. Long releases overlapped the next notes. The aligned pattern
+started all tracks together. The rolled pattern delayed half the tracks
+by one sixteenth. Neither pattern needed a fresh strike calculation:
+16 starts used native data and 112 reused earlier strikes.
+
+The target is **406,348 cycles** per complete 64-frame block, 70% of the
+580,498-cycle deadline. The table gives peak guest cycles, not averages.
+The third column counts only aligned blocks with renders but no start
+or first pitch. The last column tests a separate cold chord on one track.
+
+| Change from integer reference | Aligned | Aligned without starts or first pitches | Rolled | Cold eight |
+|---|---:|---:|---:|---:|
+| None (`912c06c`) | 509,708 | 414,732 | 433,553 | 414,867 |
+| Read both reed sine values earlier | 516,901 | 421,670 | 439,311 | 417,597 |
+| Carry the next pickup lookup | 524,704 | 429,798 | 445,812 | 423,264 |
+| Cache a second tremolo gain row | 491,562 | 418,877 | 426,028 | 417,001 |
+| Specialize the noise plateau | 517,778 | 420,836 | 436,682 | 417,223 |
+| Narrow the wet speaker arithmetic | 511,801 | 419,741 | 435,336 | 416,123 |
+
+**Reject all five changes.** Only the second tremolo row lowered both
+eight-track peaks. It still missed the aligned target by 85,214 cycles.
+It also raised the cold peak and increased the aligned blocks above target
+from 16 to 17. Three fresh pairs at each density gave the same result:
+both engines met the target through five aligned tracks and six rolled.
+These limits apply to this pattern, not to the OP-XY in general.
+The speaker change helped at Speaker 90 (560,730 to 542,495 cycles)
+but cost more at Speaker 0, the setting in the table.
+
+The reference needs to save 103,360 cycles at the aligned peak. Fourteen
+of its 16 blocks above target had no start or first pitch. The worst of
+those still had eight voices in the attack ramp and exceeded the target
+by 8,384 cycles. These peaks came from different blocks. Subtracting them
+does not measure the cost of an attack.
+
+### Next test
+
+All five trials matched the reference samples on identical host inputs.
+The firmware schedules differed. With the second tremolo row, the first
+pitched callback after Play came 0.975 ms later with profiling on and
+0.930 ms earlier with profiling off. Neither comparison measures audible
+latency on the device.
+
+1. Keep the DSP and Play inputs fixed. Compare an unchanged build with one that changes only the link layout.
+2. Trace the audio clock, queue and callback order from boot. Locate the first difference before attributing timing changes to the engine.
+3. Measure the overlapping voices and the early attack ramp separately. Charge only work that the timed trace can identify.
+
+Repeated Apple Clang host estimates ranged from 8,300 to 66,200 instructions
+per voice per 64 frames. They establish neither the SDK recommendation
+of 15,000 nor the project goal of 13,000. Before any device trial, verify
+the audio task's stack boundary and interrupt reserve independently.
+
+## Earlier work on main
+
 The historical baseline below is `1e095b3` on `perf/wurli-fixed-strike`. The
 [eight-track comparison](WORKLOG.md#eight-track-playback) tested a new
 render loop and expanded the first-block cache from eight to 16 entries.
@@ -15,7 +79,7 @@ remaining stress onset in emu-xy. The separate −90 dB fade brought it back
 and did not reduce average load. Keep the natural tails. Prioritize OP-XY
 measurements of new chords and retriggers over further approximations.
 
-## What the baseline tells us
+### What the baseline tells us
 
 - **First chord:** In [50 timed emu-xy comparisons](WORKLOG.md#timed-comparison), affected attacks fell from 46 to 2 out of 836. Both remaining attacks opened altered-pitch 3+3+1+1 patterns, one rapid and one spaced. The reported solo-track problem still needs a device capture.
 - **Repeated chords:** Wurli remembers 16 strike responses and eight first blocks. [Matching attacks got cheaper](WORKLOG.md#sound-and-cost). Misses can cost more. A larger cache cannot supply a combination it has never seen.
@@ -36,7 +100,9 @@ If the first strike fails, start with strike setup and block zero. If only overl
 
 ## 2. Reduce work without changing samples
 
-Test each change alone. The expected benefits below identify where to measure, not how much time a change will save.
+The [strike experiments](README.md#strike-experiments) supersede the first proposal below.
+Use the [overlap results](#overlapping-notes) before repeating any sustain work.
+The other proposals describe possible benefits, not measured savings.
 
 | Priority | Experiment | Benefit to test | What could invalidate it |
 | --- | --- | --- | --- |
@@ -53,7 +119,8 @@ One 64-frame block at 44.1 kHz adds about 1.45 ms when armed. This buys time, no
 
 ## 4. Consider sound changes only for a measured shortfall
 
-Keep these trials separate from the bit-exact engine. Start with quiet tails if older voices compete with new attacks. Stop when the measured problem is solved.
+These alternatives are outside the bit-exact plan. The [−90 dB trial](WORKLOG.md#expression-and-quiet-tails)
+failed. Keep natural tails. Any new sound tradeoff requires separate approval.
 
 | Order | Experiment | Potential benefit | Sound risk and test |
 | --- | --- | --- | --- |
