@@ -1,6 +1,7 @@
 {
   "schema": 1,
   "sdk": "^2.1",
+  "experimental": ["synthVelocity"],
   "kind": "synth",
   "presets": "presets",
   "description": "Wurli"

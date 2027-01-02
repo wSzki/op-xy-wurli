@@ -2,6 +2,7 @@
 
 ## Experimental branch only: `perf/wurli-integer-strikes`
 
+- 2027-01-02: [Build the integer experiment with upstream Open-XY](README.md#build) for per-note velocity. The illustrated keys stay at rest without optional [held-key feedback](https://github.com/etcetc000/open-xy/pull/1037). No engine change.
 - Document [sustained playback targets](OPTIMIZATION_ROADMAP.md#sustained-playback-targets) for the next experiment.
 - Eight fresh mixed-velocity notes no longer repeated audio in emu-xy. The eight-track peak barely changed. [Measurements, timing differences and device limits](reports/2027-01-01-integer-strikes.md). Not a release.
 
