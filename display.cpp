@@ -149,10 +149,10 @@ void controls(Frame& frame, const Camera& view, const i32* shown, u32 absent) {
     }
 }
 
-void keyboard(Frame& frame, const Camera& view, const opxy::SynthScreenInput& input) {
-    // A host with the native held-pitch snapshot lights the keys that are down.
-    // Without it, leave every key at rest rather than invent a note.
-    u32 down[2] = {};
+// Only SDKs with both snapshot methods can identify individual keys.
+template <class Input>
+auto held_keys(const Input& input, u32* down, int)
+    -> decltype(input.hasHeldPitches(), input.pitchHeld(u32{}), void()) {
     if (input.hasHeldPitches()) {
         for (int note = 0; note < 128; ++note) {
             if (!input.pitchHeld(static_cast<u32>(note))) continue;
@@ -162,6 +162,17 @@ void keyboard(Frame& frame, const Camera& view, const opxy::SynthScreenInput& in
             down[key / 32] |= 1u << (key % 32);
         }
     }
+}
+
+template <class Input>
+void held_keys(const Input&, u32*, ...) {
+    // Counts and serials alone leave the keyboard at rest.
+}
+
+template <class Input>
+void keyboard(Frame& frame, const Camera& view, const Input& input) {
+    u32 down[2] = {};
+    held_keys(input, down, 0);
     // Spread 38 naturals symmetrically between the two narrow end cheeks.
     Matrix keybed = view.deck(0, 6, 2);
     keybed.a = keybed.a * 9 / 8;

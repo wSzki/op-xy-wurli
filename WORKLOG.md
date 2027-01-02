@@ -2,6 +2,17 @@
 
 ## 2027-01-02
 
+### Upstream SDK for normal builds
+
+Pin [Open-XY staging](https://github.com/etcetc000/open-xy/commit/6a4e0a326cbdacf9df1a6829e31a14f5d5b7565c)
+instead of the trio fork. SDK `^2.1` supplies per-note velocity through
+`synthVelocity`. Only the native held-key display needs [#1037](https://github.com/etcetc000/open-xy/pull/1037).
+The DSP is unchanged. Earlier playback results apply only to the builds measured.
+
+The native build reads the reports as machine inputs. Split the elapsed logs
+into [three parts](reports/2027-01-02-wurli-deep/README.md#reading-the-logs)
+to meet the 16 MiB file limit without changing the archive bytes.
+
 ### Eight-track engine budget and rejected optimizations
 
 The [timing investigation](reports/2027-01-02-wurli-deep/README.md) used

@@ -23,7 +23,7 @@ These are **historical emu-xy results**, not OP-XY hardware measurements. Stock 
 | [run-links.jsonl](run-links.jsonl) | All 528 capture receipts, including 56 with recording errors. Follow `input` to `runs.jsonl` and `evidence` to the scored records. A complete receipt is not a playback pass. |
 | [measurements.tar.gz](measurements.tar.gz) | Scored comparisons, audit and parity records, accounting, link and stack results, model windows, reuse census, host comparisons and SDK test reports. |
 | [logs.tar.gz](logs.tar.gz) | Build, launch, test, diagnostic and replay logs, including failures. Guest console excerpts retain termination, time and audio identity where available. Transport and storage logs retain line counts, sizes and hashes instead of payloads. |
-| [elapsed.tar.gz](elapsed.tar.gz) | The 25 original per-block elapsed-time logs. These are pre-exit timing witnesses, not exclusive engine charges. |
+| `elapsed.tar.gz` ([aa](elapsed.tar.gz.aa), [ab](elapsed.tar.gz.ab), [ac](elapsed.tar.gz.ac)) | The 25 original per-block elapsed-time logs. These are pre-exit timing witnesses, not exclusive engine charges. |
 
 To inspect one result without unpacking the whole archive, run from this directory:
 
@@ -31,6 +31,15 @@ To inspect one result without unpacking the whole archive, run from this directo
 shasum -a 256 -c SHA256SUMS
 tar -xOzf measurements.tar.gz jt-summary.jsonl | jq 'select(.case == "dense8A") | {status, delta, audio}'
 tar -xOzf logs.tar.gz packet-test3.log
+```
+
+The native SDK limits each input file to 16 MiB, including reports. Read
+the three parts in order, or reassemble them **outside** the machine folder:
+
+```sh
+cat elapsed.tar.gz.aa elapsed.tar.gz.ab elapsed.tar.gz.ac | tar -tzf -
+cat elapsed.tar.gz.aa elapsed.tar.gz.ab elapsed.tar.gz.ac | shasum -a 256
+# Original archive: 28483414ff12c2a304d0eea94e178a97f886bd7230995d8662e9edf2e4d42e9d
 ```
 
 The three `*-abba.jsonl` files in `measurements.tar.gz` bind the fresh reverse boots to the original comparisons. Continue's rolled recordings have no common closed endpoint. See `rolled-diagnostic.jsonl`, `ba-rolled-diagnostic.jsonl` and `rolled-repeats.jsonl` instead of treating them as a 49th pair. Empty or superseded files are not zero-cost results. The manifest identifies the replacements.

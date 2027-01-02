@@ -64,8 +64,34 @@ struct Screen {
     }
 };
 
-void keyboard(bool reduced_motion) {
-    Screen screen;
+template <class View>
+constexpr auto reports_pitches(int) -> decltype(&View::hasHeldPitches, &View::pitchHeld, true) {
+    return true;
+}
+
+template <class View>
+constexpr bool reports_pitches(...) { return false; }
+
+constexpr bool sdk_pitches = reports_pitches<opxy::SynthScreenInput>(0);
+
+// Exercise key travel and folding even when the SDK only exposes note counts.
+struct PitchScreen : Screen {
+    bool held[128]{};
+
+    void note(unsigned midi, bool down) { held[midi] = down; }
+    bool hasHeldPitches() const { return input.trigger_controls[4] == 1; }
+    bool pitchHeld(opxy::u32 midi) const { return held[midi]; }
+    bool reducedMotion() const { return input.reduced_motion; }
+
+    void tick() {
+        const wurli::Camera view{opxy::draw::rotation(220)};
+        wurli::keyboard(frame, view, *this);
+    }
+};
+
+template <class TestScreen>
+void keyboard(bool reduced_motion, bool reports_keys) {
+    TestScreen screen;
     screen.input.reduced_motion = reduced_motion;
     screen.tick();
     const auto rest = screen.frame;
@@ -75,7 +101,7 @@ void keyboard(bool reduced_motion) {
         screen.tick();
         for (unsigned midi = 33; midi <= 96; ++midi) {
             bool down = false;
-            for (unsigned pitch : held) down |= pitch == midi;
+            if (reports_keys) for (unsigned pitch : held) down |= pitch == midi;
             const auto& before = key(rest, midi);
             const auto& now = key(screen.frame, midi);
             assert((now.shade != before.shade) == down);
@@ -93,7 +119,8 @@ void keyboard(bool reduced_motion) {
                     assert(now.a == right.a && now.b == right.b);
                 }
                 // The key pivots at its rear. Compare a point near the player.
-                if (!reduced_motion) assert(now.y + 22 * now.d > before.y + 22 * before.d);
+                if (reduced_motion) assert(same_transform(now, before));
+                else assert(now.y + 22 * now.d > before.y + 22 * before.d);
             }
         }
     };
@@ -202,14 +229,15 @@ void pages() {
     row(0, {"velocity", "depth", "rate hz", "speaker", "Auto", "50", "5.6", "0"});
     row(8, {"bark", "bell", "noise", "decay", "0", "0", "0", "100"});
     assert(bar.y == 0 && frame.texts[0].y < frame.texts[8].y);
-    assert(key(frame, 61).shade != key(rest, 61).shade);
+    assert((key(frame, 61).shade != key(rest, 61).shade) == sdk_pitches);
 
     screen.shift.held = 1;
     screen.tick();
     row(0, {"vel sens", "", "", "balance", "50", "", "", "50"});
     row(8, {"age", "", "drag", "pickup", "0", "", "50", "50"});
     assert(bar.y == 0 && turned(frame.nodes[42], rest.nodes[42]));
-    assert(key(frame, 61).d > key(rest, 61).d);
+    if (sdk_pitches) assert(key(frame, 61).d > key(rest, 61).d);
+    else assert(same_transform(key(frame, 61), key(rest, 61)));
     assert(!std::strcmp(frame.header[0], "50") && !frame.header[1][0] &&
            !frame.header[2][0] && !std::strcmp(frame.header[3], "50"));
     assert(!hidden(frame.nodes[42]) && hidden(frame.nodes[43]) &&
@@ -241,7 +269,8 @@ void pages() {
     row(0, {"bark", "bell", "noise", "decay", "0", "25", "0", "100"});
     row(8, {"velocity", "depth", "rate hz", "speaker"});
     for (unsigned i = 0; i < 4; ++i) assert(!hidden(frame.nodes[42 + i]));
-    assert(bar.y == 18 * unit && key(frame, 61).shade != key(rest, 61).shade);
+    assert(bar.y == 18 * unit);
+    assert((key(frame, 61).shade != key(rest, 61).shade) == sdk_pitches);
     screen.note(61, false);
     screen.input.reduced_motion = 1;
     screen.input.slots[0] = 0x01000000;
@@ -303,8 +332,10 @@ void motion() {
 }
 
 int main() {
-    keyboard(false);
-    keyboard(true);
+    for (bool reduced : {false, true}) {
+        keyboard<Screen>(reduced, sdk_pitches);
+        keyboard<PitchScreen>(reduced, true);
+    }
     controls(false);
     controls(true);
     pages();

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 2027-01-02: [Build with upstream Open-XY](README.md#build) for per-note velocity. The illustrated keys stay at rest without optional [held-key feedback](https://github.com/etcetc000/open-xy/pull/1037). No engine change.
 - 2027-01-02: Publish the [eight-track timing reports and logs](reports/2027-01-02-wurli-deep/README.md) and [rejected approaches](reports/2027-01-02-wurli-deep/DEAD-ENDS.md). All four trials shifted audio playback. No engine or firmware change.
 - 2027-01-02: Document the [strike experiments](README.md#branches-and-sound-references) and why none of the [overlapping-note trials](OPTIMIZATION_ROADMAP.md#overlapping-notes) qualified. No change to the engine on `main`.
 - Document [OP-XY sequencer dropouts and stock engine comparisons](reports/2027-01-01-wurli-7255b13/playback.md). Some patterns missed deadlines even with Speaker at zero.

@@ -73,17 +73,27 @@ See the [optimization roadmap](OPTIMIZATION_ROADMAP.md) for the next tests.
 
 ## Build
 
-Use the trio fork of Open-XY for SDK 2.1 velocity and keyboard support.
-With the [build tools](https://github.com/wSzki/open-xy/blob/d519cf44b4c3c67a5bf5ed19e3bca1bd1ff202f7/docs/toolchain.md) installed, run:
+Use the upstream Open-XY `staging` revision below. Wurli requests SDK `^2.1`
+and opts in to [per-note velocity](https://github.com/etcetc000/open-xy/blob/6a4e0a326cbdacf9df1a6829e31a14f5d5b7565c/docs/machines/synth.md#lifecycle)
+with `experimental: ["synthVelocity"]`. No fork is needed for Auto.
+
+The illustrated keys stay at rest on this revision and in the browser.
+Native builds with [Open-XY #1037](https://github.com/etcetc000/open-xy/pull/1037)
+can show which keys are held. This optional display feature does not affect sound.
+
+With the [build tools](https://github.com/etcetc000/open-xy/blob/6a4e0a326cbdacf9df1a6829e31a14f5d5b7565c/docs/toolchain.md) installed, run from the Wurli repository root:
 
 ```sh
-git clone https://github.com/wSzki/open-xy.git ../open-xy
-git -C ../open-xy checkout d519cf44b4c3c67a5bf5ed19e3bca1bd1ff202f7
+git clone --branch staging https://github.com/etcetc000/open-xy.git ../open-xy
+git -C ../open-xy checkout --detach 6a4e0a326cbdacf9df1a6829e31a14f5d5b7565c
 python -B -m unittest discover -s tests -p 'test_*.py' -v
 python ../open-xy/sdk.py test --machine . --cxx clang++ --host-cxx g++
 python ../open-xy/sdk.py toolchain fetch
 python ../open-xy/sdk.py compile --machine . --out ../build/module
 ```
+
+The playback and timing reports describe the builds named in each report,
+not this SDK revision.
 
 ## Regenerate the tables
 
@@ -202,13 +212,12 @@ pickup, tremolo, speaker and gain, before the track mix.
 In emu-xy, launch with `--usb-midi` and send notes to `OP-XY (emu)`.
 Direct MIDI input discards velocity.
 
-Auto uses 127 without the velocity hook. Keys stay at rest in the browser.
-The workbench preview omits the native +6 dB boost.
+The workbench preview supports strike velocity but omits the native +6 dB boost.
 
 For the internal sequencer, use a fresh card for each of `tests/mt44r.txt`
 (inherited track settings), `tests/mt44neutral.txt` (Wurli Default) and
 `tests/mt3311rpitch.txt` (four tracks with altered pitch). They assume the
-same trio machine order, an empty pattern at 120 BPM and transport start
+historical trio machine order, an empty pattern at 120 BPM and transport start
 at 30 seconds. Check the screen for Wurli before scoring. Capture stereo
 32-bit PCM at 44.1 kHz to guest second 38. With NumPy installed:
 
