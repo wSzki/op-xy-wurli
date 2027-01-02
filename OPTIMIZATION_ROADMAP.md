@@ -69,6 +69,9 @@ per voice per 64 frames. They establish neither the SDK recommendation
 of 15,000 nor the project goal of 13,000. Before any device trial, verify
 the audio task's stack boundary and interrupt reserve independently.
 
+See the [Blackfin+ and Open-XY references](reports/2027-01-02-blackfin-references.md)
+for the block timer, loop scheduling and limits on reuse across voices.
+
 ## Earlier work on main
 
 The historical baseline below is `1e095b3` on `perf/wurli-fixed-strike`. The
